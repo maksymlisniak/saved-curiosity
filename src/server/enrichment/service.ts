@@ -1,6 +1,6 @@
 import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
-import { getDb } from "../db/db";
+import { getDb, withD1Errors } from "../db/db";
 import { linkEnrichments, links } from "../db/schema";
 import {
   generateEnrichment,
@@ -45,25 +45,31 @@ export async function processEnrichment(
     eq(linkEnrichments.status, "pending"),
     sql`exists (select 1 from ${links} where ${links.id} = ${job.linkId} and ${links.userId} = ${job.userId})`,
   );
-  const [claimed] = await db
-    .update(linkEnrichments)
-    .set({
-      lease,
-      leaseUntil: time + 300,
-      recoveryNextAt: null,
-      recoveryAttempts: 0,
-    })
-    .where(
-      and(
-        condition,
-        or(
-          isNull(linkEnrichments.leaseUntil),
-          lt(linkEnrichments.leaseUntil, time),
+  const [claimed] = await withD1Errors(
+    db
+      .update(linkEnrichments)
+      .set({
+        lease,
+        leaseUntil: time + 300,
+        recoveryNextAt: null,
+        recoveryAttempts: 0,
+      })
+      .where(
+        and(
+          condition,
+          or(
+            isNull(linkEnrichments.leaseUntil),
+            lt(linkEnrichments.leaseUntil, time),
+          ),
+          or(
+            isNull(linkEnrichments.retryAt),
+            lte(linkEnrichments.retryAt, time),
+          ),
         ),
-        or(isNull(linkEnrichments.retryAt), lte(linkEnrichments.retryAt, time)),
-      ),
-    )
-    .returning();
+      )
+      .returning()
+      .all(),
+  );
   if (!claimed) return null;
   const owned = and(condition, eq(linkEnrichments.lease, lease));
   let phase = "configuration";
@@ -89,21 +95,26 @@ export async function processEnrichment(
     const quotaTime = Date.now();
     const day = new Date(quotaTime).toISOString().slice(0, 10);
     phase = "quota";
-    const reserved = await db.get<{ requests: number }>(
-      sql`INSERT INTO ai_user_daily_usage (day, user_id, requests) SELECT ${day}, ${job.userId}, 1 WHERE COALESCE((SELECT requests FROM ai_daily_usage WHERE day = ${day}), 0) < ${limit} ON CONFLICT(day, user_id) DO UPDATE SET requests = ai_user_daily_usage.requests + 1 WHERE ai_user_daily_usage.requests < 15 RETURNING requests`,
+    const reserved = await withD1Errors(
+      db.get<{ requests: number }>(
+        sql`INSERT INTO ai_user_daily_usage (day, user_id, requests) SELECT ${day}, ${job.userId}, 1 WHERE COALESCE((SELECT requests FROM ai_daily_usage WHERE day = ${day}), 0) < ${limit} ON CONFLICT(day, user_id) DO UPDATE SET requests = ai_user_daily_usage.requests + 1 WHERE ai_user_daily_usage.requests < 15 RETURNING requests`,
+      ),
     );
     if (!reserved) {
       const tomorrow = nextUtcDay(quotaTime);
-      const deferred = await db
-        .update(linkEnrichments)
-        .set({
-          lease: null,
-          leaseUntil: null,
-          retryAt: tomorrow,
-          lastError: "local_quota",
-        })
-        .where(owned)
-        .returning({ linkId: linkEnrichments.linkId });
+      const deferred = await withD1Errors(
+        db
+          .update(linkEnrichments)
+          .set({
+            lease: null,
+            leaseUntil: null,
+            retryAt: tomorrow,
+            lastError: "local_quota",
+          })
+          .where(owned)
+          .returning({ linkId: linkEnrichments.linkId })
+          .all(),
+      );
       console.info({
         event: "ai_enrichment_deferred",
         message: "The application or user daily AI limit was reached.",
@@ -174,18 +185,21 @@ export async function processEnrichment(
       ? `${failure.reason}:${failure.code}`
       : failure.reason;
     const retryAt = retryable ? now() + delay : null;
-    const updated = await db
-      .update(linkEnrichments)
-      .set({
-        lease: null,
-        leaseUntil: null,
-        status: retryable ? "pending" : "failed",
-        attempts: quota ? claimed.attempts : attempts,
-        retryAt,
-        lastError: code,
-      })
-      .where(owned)
-      .returning({ linkId: linkEnrichments.linkId });
+    const updated = await withD1Errors(
+      db
+        .update(linkEnrichments)
+        .set({
+          lease: null,
+          leaseUntil: null,
+          status: retryable ? "pending" : "failed",
+          attempts: quota ? claimed.attempts : attempts,
+          retryAt,
+          lastError: code,
+        })
+        .where(owned)
+        .returning({ linkId: linkEnrichments.linkId })
+        .all(),
+    );
     const description =
       failure.reason === "invalid_json"
         ? "The AI response could not be parsed as JSON."

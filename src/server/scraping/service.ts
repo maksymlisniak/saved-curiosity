@@ -1,6 +1,6 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { and, eq, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
-import { getDb } from "../db/db";
+import { getDb, withD1Errors } from "../db/db";
 import {
   links,
   linkScrapes,
@@ -28,61 +28,71 @@ export async function recoverPendingScrapes(env: {
   await recoverExhausted(env.DB, "scrape");
   const db = getDb(env.DB);
   const time = now();
-  const pending = await db
-    .select({ id: links.id, userId: links.userId, key: linkScrapes.scrapeKey })
-    .from(linkScrapes)
-    .innerJoin(links, eq(links.id, linkScrapes.linkId))
-    .where(
-      and(
-        eq(linkScrapes.scrapeStatus, "pending"),
-        isNotNull(linkScrapes.scrapeKey),
-        or(
-          isNull(linkScrapes.recoveryNextAt),
-          lte(linkScrapes.recoveryNextAt, time),
+  const pending = await withD1Errors(
+    db
+      .select({
+        id: links.id,
+        userId: links.userId,
+        key: linkScrapes.scrapeKey,
+      })
+      .from(linkScrapes)
+      .innerJoin(links, eq(links.id, linkScrapes.linkId))
+      .where(
+        and(
+          eq(linkScrapes.scrapeStatus, "pending"),
+          isNotNull(linkScrapes.scrapeKey),
+          or(
+            isNull(linkScrapes.recoveryNextAt),
+            lte(linkScrapes.recoveryNextAt, time),
+          ),
+          or(
+            isNull(linkScrapes.scrapeLeaseUntil),
+            lt(linkScrapes.scrapeLeaseUntil, now()),
+          ),
+          or(
+            isNull(linkScrapes.scrapeRetryAt),
+            lt(linkScrapes.scrapeRetryAt, now()),
+          ),
         ),
-        or(
-          isNull(linkScrapes.scrapeLeaseUntil),
-          lt(linkScrapes.scrapeLeaseUntil, now()),
-        ),
-        or(
-          isNull(linkScrapes.scrapeRetryAt),
-          lt(linkScrapes.scrapeRetryAt, now()),
-        ),
-      ),
-    )
-    .orderBy(links.createdAt, links.id)
-    .limit(100);
+      )
+      .orderBy(links.createdAt, links.id)
+      .limit(100)
+      .all(),
+  );
   for (const link of pending)
     if (link.key) {
       let phase = "reserve_dispatch";
       try {
         const dispatchTime = now();
-        const [marked] = await db
-          .update(linkScrapes)
-          .set({
-            recoveryNextAt: sql`${dispatchTime} + CASE WHEN ${linkScrapes.recoveryAttempts} >= 4 THEN 21600 ELSE 900 END`,
-            recoveryAttempts: sql`${linkScrapes.recoveryAttempts} + 1`,
-          })
-          .where(
-            and(
-              eq(linkScrapes.linkId, link.id),
-              eq(linkScrapes.scrapeKey, link.key),
-              eq(linkScrapes.scrapeStatus, "pending"),
-              or(
-                isNull(linkScrapes.recoveryNextAt),
-                lte(linkScrapes.recoveryNextAt, dispatchTime),
+        const [marked] = await withD1Errors(
+          db
+            .update(linkScrapes)
+            .set({
+              recoveryNextAt: sql`${dispatchTime} + CASE WHEN ${linkScrapes.recoveryAttempts} >= 4 THEN 21600 ELSE 900 END`,
+              recoveryAttempts: sql`${linkScrapes.recoveryAttempts} + 1`,
+            })
+            .where(
+              and(
+                eq(linkScrapes.linkId, link.id),
+                eq(linkScrapes.scrapeKey, link.key),
+                eq(linkScrapes.scrapeStatus, "pending"),
+                or(
+                  isNull(linkScrapes.recoveryNextAt),
+                  lte(linkScrapes.recoveryNextAt, dispatchTime),
+                ),
+                or(
+                  isNull(linkScrapes.scrapeLeaseUntil),
+                  lt(linkScrapes.scrapeLeaseUntil, dispatchTime),
+                ),
+                or(
+                  isNull(linkScrapes.scrapeRetryAt),
+                  lt(linkScrapes.scrapeRetryAt, dispatchTime),
+                ),
               ),
-              or(
-                isNull(linkScrapes.scrapeLeaseUntil),
-                lt(linkScrapes.scrapeLeaseUntil, dispatchTime),
-              ),
-              or(
-                isNull(linkScrapes.scrapeRetryAt),
-                lt(linkScrapes.scrapeRetryAt, dispatchTime),
-              ),
-            ),
-          )
-          .returning({ id: linkScrapes.linkId });
+            )
+            .returning({ id: linkScrapes.linkId })
+            .all(),
+        );
         if (!marked) continue;
         phase = "enqueue";
         await env.SCRAPE_QUEUE.send({
@@ -110,30 +120,43 @@ export async function cleanupScrapeObjects(env: {
   SCRAPE_CONTENT: R2Bucket;
 }) {
   const db = getDb(env.DB);
-  const candidates = await db
-    .select()
-    .from(scrapeCleanup)
-    .where(lt(scrapeCleanup.notBefore, now()))
-    .limit(100);
+  const candidates = await withD1Errors(
+    db
+      .select()
+      .from(scrapeCleanup)
+      .where(lt(scrapeCleanup.notBefore, now()))
+      .limit(100)
+      .all(),
+  );
   for (const candidate of candidates) {
-    const referenced = await db
-      .select({ id: linkScrapes.linkId })
-      .from(linkScrapes)
-      .where(eq(linkScrapes.scrapeContentKey, candidate.key))
-      .get();
+    const referenced = await withD1Errors(
+      db
+        .select({ id: linkScrapes.linkId })
+        .from(linkScrapes)
+        .where(eq(linkScrapes.scrapeContentKey, candidate.key))
+        .get(),
+    );
     if (referenced) {
-      await db
-        .delete(scrapeCleanup)
-        .where(
-          and(
-            eq(scrapeCleanup.key, candidate.key),
-            sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.scrapeContentKey} = ${candidate.key})`,
-          ),
-        );
+      await withD1Errors(
+        db
+          .delete(scrapeCleanup)
+          .where(
+            and(
+              eq(scrapeCleanup.key, candidate.key),
+              sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.scrapeContentKey} = ${candidate.key})`,
+            ),
+          )
+          .run(),
+      );
       continue;
     }
     await env.SCRAPE_CONTENT.delete(candidate.key);
-    await db.delete(scrapeCleanup).where(eq(scrapeCleanup.key, candidate.key));
+    await withD1Errors(
+      db
+        .delete(scrapeCleanup)
+        .where(eq(scrapeCleanup.key, candidate.key))
+        .run(),
+    );
   }
 }
 
@@ -156,29 +179,32 @@ export async function processScrape(
     sql`exists (select 1 from ${links} where ${links.id} = ${linkScrapes.linkId} and ${links.userId} = ${job.userId})`,
   );
   const lease = crypto.randomUUID();
-  const [scrape] = await db
-    .update(linkScrapes)
-    .set({
-      scrapeLease: lease,
-      scrapeLeaseUntil: now() + LEASE_SECONDS,
-      recoveryNextAt: null,
-      recoveryAttempts: 0,
-    })
-    .where(
-      and(
-        condition,
-        eq(linkScrapes.scrapeStatus, "pending"),
-        or(
-          isNull(linkScrapes.scrapeLeaseUntil),
-          lt(linkScrapes.scrapeLeaseUntil, now()),
+  const [scrape] = await withD1Errors(
+    db
+      .update(linkScrapes)
+      .set({
+        scrapeLease: lease,
+        scrapeLeaseUntil: now() + LEASE_SECONDS,
+        recoveryNextAt: null,
+        recoveryAttempts: 0,
+      })
+      .where(
+        and(
+          condition,
+          eq(linkScrapes.scrapeStatus, "pending"),
+          or(
+            isNull(linkScrapes.scrapeLeaseUntil),
+            lt(linkScrapes.scrapeLeaseUntil, now()),
+          ),
+          or(
+            isNull(linkScrapes.scrapeRetryAt),
+            lt(linkScrapes.scrapeRetryAt, now()),
+          ),
         ),
-        or(
-          isNull(linkScrapes.scrapeRetryAt),
-          lt(linkScrapes.scrapeRetryAt, now()),
-        ),
-      ),
-    )
-    .returning();
+      )
+      .returning()
+      .all(),
+  );
   if (!scrape) return;
   const owned = and(
     condition,
@@ -188,11 +214,13 @@ export async function processScrape(
   const contentKey = `${job.key}/${lease}`;
   let phase = "load_link";
   try {
-    const link = await db
-      .select()
-      .from(links)
-      .where(and(eq(links.id, job.linkId), eq(links.userId, job.userId)))
-      .get();
+    const link = await withD1Errors(
+      db
+        .select()
+        .from(links)
+        .where(and(eq(links.id, job.linkId), eq(links.userId, job.userId)))
+        .get(),
+    );
     if (!link) return;
     phase = "metadata_fetch";
     let page: Awaited<ReturnType<typeof fetchLinkMetadata>>;
@@ -210,21 +238,24 @@ export async function processScrape(
         );
       throw error;
     }
-    const updatedMetadata = await db
-      .update(links)
-      .set({
-        title: page.title || link.title,
-        description: page.description || link.description,
-        image: page.image || link.image,
-      })
-      .where(
-        and(
-          eq(links.id, job.linkId),
-          eq(links.userId, job.userId),
-          sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.linkId} = ${links.id} and ${linkScrapes.scrapeStatus} = 'pending' and ${linkScrapes.scrapeLease} = ${lease})`,
-        ),
-      )
-      .returning({ id: links.id });
+    const updatedMetadata = await withD1Errors(
+      db
+        .update(links)
+        .set({
+          title: page.title || link.title,
+          description: page.description || link.description,
+          image: page.image || link.image,
+        })
+        .where(
+          and(
+            eq(links.id, job.linkId),
+            eq(links.userId, job.userId),
+            sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.linkId} = ${links.id} and ${linkScrapes.scrapeStatus} = 'pending' and ${linkScrapes.scrapeLease} = ${lease})`,
+          ),
+        )
+        .returning({ id: links.id })
+        .all(),
+    );
     if (!updatedMetadata.length) return;
     const metadataLink = {
       ...link,
@@ -246,30 +277,38 @@ export async function processScrape(
     const rpm = parseLimit(env.FIRECRAWL_REQUESTS_PER_MINUTE, 10);
     phase = "provider_quota";
     const timestamp = Date.now();
-    await db
-      .delete(firecrawlReservations)
-      .where(
-        and(
-          lt(firecrawlReservations.startedAt, timestamp - 60000),
-          lt(firecrawlReservations.activeUntil, timestamp),
-        ),
-      );
-    const reservation = await db.get<{
-      id: string;
-    }>(sql`INSERT INTO firecrawl_reservations (id, started_at, active_until)
+    await withD1Errors(
+      db
+        .delete(firecrawlReservations)
+        .where(
+          and(
+            lt(firecrawlReservations.startedAt, timestamp - 60000),
+            lt(firecrawlReservations.activeUntil, timestamp),
+          ),
+        )
+        .run(),
+    );
+    const reservation = await withD1Errors(
+      db.get<{
+        id: string;
+      }>(sql`INSERT INTO firecrawl_reservations (id, started_at, active_until)
       SELECT ${lease}, ${timestamp}, ${timestamp + 120000}
       WHERE (SELECT count(*) FROM firecrawl_reservations WHERE started_at > ${timestamp - 60000}) < ${rpm}
       AND (SELECT count(*) FROM firecrawl_reservations WHERE active_until > ${timestamp}) < ${concurrency}
-      RETURNING id`);
+      RETURNING id`),
+    );
     if (!reservation) {
-      await db
-        .update(linkScrapes)
-        .set({
-          scrapeLease: null,
-          scrapeLeaseUntil: null,
-          scrapeRetryAt: now() + 60,
-        })
-        .where(owned);
+      await withD1Errors(
+        db
+          .update(linkScrapes)
+          .set({
+            scrapeLease: null,
+            scrapeLeaseUntil: null,
+            scrapeRetryAt: now() + 60,
+          })
+          .where(owned)
+          .run(),
+      );
       return;
     }
     phase = "provider_request";
@@ -277,10 +316,13 @@ export async function processScrape(
     try {
       data = await scrapePage(page.finalUrl, env.FIRECRAWL_API_KEY);
     } finally {
-      await db
-        .update(firecrawlReservations)
-        .set({ activeUntil: Date.now() })
-        .where(eq(firecrawlReservations.id, lease));
+      await withD1Errors(
+        db
+          .update(firecrawlReservations)
+          .set({ activeUntil: Date.now() })
+          .where(eq(firecrawlReservations.id, lease))
+          .run(),
+      );
     }
     let image = metadataLink.image;
     if (data.metadata?.ogImage) {
@@ -297,51 +339,56 @@ export async function processScrape(
       }
     }
     phase = "content_storage";
-    await db
-      .insert(scrapeCleanup)
-      .values({ key: contentKey, notBefore: now() + CLEANUP_DELAY_SECONDS });
+    await withD1Errors(
+      db
+        .insert(scrapeCleanup)
+        .values({ key: contentKey, notBefore: now() + CLEANUP_DELAY_SECONDS })
+        .run(),
+    );
     await env.SCRAPE_CONTENT.put(contentKey, data.markdown, {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
     });
     const completed = sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.linkId} = ${links.id} and ${linkScrapes.scrapeContentKey} = ${contentKey})`;
     phase = "persistence";
-    await db.batch([
-      db
-        .update(linkScrapes)
-        .set({
-          scrapeStatus: "complete",
-          scrapeContentKey: contentKey,
-          scrapedAt: new Date(),
-          scrapeLease: null,
-          scrapeLeaseUntil: null,
-          scrapeRetryAt: null,
-          scrapeError: null,
-        })
-        .where(owned),
-      db
-        .update(links)
-        .set({
-          title: data.metadata?.title?.trim() || metadataLink.title,
-          description:
-            data.metadata?.description?.trim() || metadataLink.description,
-          image,
-        })
-        .where(
-          and(
-            eq(links.id, job.linkId),
-            eq(links.userId, job.userId),
-            completed,
+    await withD1Errors(
+      db.batch([
+        db
+          .update(linkScrapes)
+          .set({
+            scrapeStatus: "complete",
+            scrapeContentKey: contentKey,
+            scrapedAt: new Date(),
+            scrapeLease: null,
+            scrapeLeaseUntil: null,
+            scrapeRetryAt: null,
+            scrapeError: null,
+          })
+          .where(owned),
+        db
+          .update(links)
+          .set({
+            title: data.metadata?.title?.trim() || metadataLink.title,
+            description:
+              data.metadata?.description?.trim() || metadataLink.description,
+            image,
+          })
+          .where(
+            and(
+              eq(links.id, job.linkId),
+              eq(links.userId, job.userId),
+              completed,
+            ),
           ),
-        ),
-      db
-        .delete(scrapeCleanup)
-        .where(
-          and(
-            eq(scrapeCleanup.key, contentKey),
-            sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.scrapeContentKey} = ${contentKey})`,
+        db
+          .delete(scrapeCleanup)
+          .where(
+            and(
+              eq(scrapeCleanup.key, contentKey),
+              sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.scrapeContentKey} = ${contentKey})`,
+            ),
           ),
-        ),
-    ]);
+      ]),
+    );
     phase = "enrichment_dispatch";
     await dispatchEnrichment(env, {
       linkId: job.linkId,
@@ -362,18 +409,21 @@ export async function processScrape(
         ? `${reason}:${error.status}`
         : reason;
     const retryAt = retryable ? now() + delay : null;
-    const updated = await db
-      .update(linkScrapes)
-      .set({
-        scrapeLease: null,
-        scrapeLeaseUntil: null,
-        scrapeStatus: retryable ? "pending" : "failed",
-        scrapeAttempts: attempts,
-        scrapeRetryAt: retryAt,
-        scrapeError: code,
-      })
-      .where(owned)
-      .returning({ linkId: linkScrapes.linkId });
+    const updated = await withD1Errors(
+      db
+        .update(linkScrapes)
+        .set({
+          scrapeLease: null,
+          scrapeLeaseUntil: null,
+          scrapeStatus: retryable ? "pending" : "failed",
+          scrapeAttempts: attempts,
+          scrapeRetryAt: retryAt,
+          scrapeError: code,
+        })
+        .where(owned)
+        .returning({ linkId: linkScrapes.linkId })
+        .all(),
+    );
     const message =
       reason === "unsafe_redirect"
         ? "The page redirected to a non-public URL."

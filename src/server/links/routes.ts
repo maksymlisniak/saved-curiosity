@@ -5,7 +5,7 @@ import { createLinksService } from "./service";
 import { InvalidPublicUrlError } from "./public-url";
 import { renderBookmarks } from "./bookmarks";
 import { and, eq, sql } from "drizzle-orm";
-import { getDb } from "../db/db";
+import { getDb, withD1Errors } from "../db/db";
 import { linkScrapes, linkEnrichments, links } from "../db/schema";
 
 const MAX_BODY_BYTES = 8 * 1024;
@@ -165,27 +165,30 @@ export function createLinksRoutes() {
     const db = getDb(c.env.DB);
     const userId = c.get("userId");
     if (stage === "scrape") {
-      const [job] = await db
-        .update(linkScrapes)
-        .set({
-          scrapeStatus: "pending",
-          scrapeAttempts: 0,
-          scrapeRetryAt: null,
-          scrapeLease: null,
-          scrapeLeaseUntil: null,
-          scrapeError: null,
-          recoveryNextAt: null,
-          recoveryAttempts: 0,
-        })
-        .where(
-          and(
-            eq(linkScrapes.linkId, parsed.data),
-            eq(linkScrapes.scrapeStatus, "failed"),
-            sql`${linkScrapes.scrapeKey} IS NOT NULL`,
-            sql`exists (select 1 from ${links} where ${links.id} = ${linkScrapes.linkId} and ${links.userId} = ${userId})`,
-          ),
-        )
-        .returning({ key: linkScrapes.scrapeKey });
+      const [job] = await withD1Errors(
+        db
+          .update(linkScrapes)
+          .set({
+            scrapeStatus: "pending",
+            scrapeAttempts: 0,
+            scrapeRetryAt: null,
+            scrapeLease: null,
+            scrapeLeaseUntil: null,
+            scrapeError: null,
+            recoveryNextAt: null,
+            recoveryAttempts: 0,
+          })
+          .where(
+            and(
+              eq(linkScrapes.linkId, parsed.data),
+              eq(linkScrapes.scrapeStatus, "failed"),
+              sql`${linkScrapes.scrapeKey} IS NOT NULL`,
+              sql`exists (select 1 from ${links} where ${links.id} = ${linkScrapes.linkId} and ${links.userId} = ${userId})`,
+            ),
+          )
+          .returning({ key: linkScrapes.scrapeKey })
+          .all(),
+      );
       if (!job?.key) return c.json({ error: "Failed task not found" }, 404);
       try {
         await c.env.SCRAPE_QUEUE.send({
@@ -202,26 +205,29 @@ export function createLinksRoutes() {
         });
       }
     } else {
-      const [job] = await db
-        .update(linkEnrichments)
-        .set({
-          status: "pending",
-          attempts: 0,
-          retryAt: null,
-          lease: null,
-          leaseUntil: null,
-          lastError: null,
-          recoveryNextAt: null,
-          recoveryAttempts: 0,
-        })
-        .where(
-          and(
-            eq(linkEnrichments.linkId, parsed.data),
-            eq(linkEnrichments.status, "failed"),
-            sql`exists (select 1 from ${links} where ${links.id} = ${linkEnrichments.linkId} and ${links.userId} = ${userId})`,
-          ),
-        )
-        .returning({ contentKey: linkEnrichments.contentKey });
+      const [job] = await withD1Errors(
+        db
+          .update(linkEnrichments)
+          .set({
+            status: "pending",
+            attempts: 0,
+            retryAt: null,
+            lease: null,
+            leaseUntil: null,
+            lastError: null,
+            recoveryNextAt: null,
+            recoveryAttempts: 0,
+          })
+          .where(
+            and(
+              eq(linkEnrichments.linkId, parsed.data),
+              eq(linkEnrichments.status, "failed"),
+              sql`exists (select 1 from ${links} where ${links.id} = ${linkEnrichments.linkId} and ${links.userId} = ${userId})`,
+            ),
+          )
+          .returning({ contentKey: linkEnrichments.contentKey })
+          .all(),
+      );
       if (!job) return c.json({ error: "Failed task not found" }, 404);
       try {
         await c.env.ENRICH_QUEUE.send({

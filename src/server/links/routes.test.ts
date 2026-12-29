@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { useTestDatabase } from "../../../test/database";
 import { createLinksRoutes } from "./routes";
@@ -567,6 +567,50 @@ describe("retry enrichment protection", () => {
       expect(response.status).toBe(404);
       expect(await db.select().from(linkEnrichments)).toEqual(before);
       expect(jobs).toEqual([]);
+    });
+  }
+});
+
+describe("failed query logs", () => {
+  // Everything a logged error can show, including the errors that caused it.
+  const errorText = (error: unknown): string =>
+    error instanceof Error
+      ? [error.message, error.stack, errorText(error.cause)].join("\n")
+      : String(error);
+  const save = {
+    method: "POST",
+    body: JSON.stringify({ url: "https://example.com/private-url" }),
+  };
+  for (const [name, path, init] of [
+    ["listing links", "/api/links", {}],
+    ["searching links", "/api/links?q=privatesearch", {}],
+    ["retrying a scrape", "/api/links/1/retry/scrape", { method: "POST" }],
+    ["saving a link", "/api/links", save],
+  ] as const) {
+    it(`does not log private values when ${name} fails`, async () => {
+      await testDb.database.prepare("DROP TABLE link_scrapes").run();
+      const privateApp = new Hono<AppEnv>()
+        .use("*", async (c, next) => {
+          c.set("userId", "private-user");
+          await next();
+        })
+        .route("/api/links", createLinksRoutes());
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const response = await privateApp.request(path, init, {
+          ...bindings,
+          DB: testDb.database,
+          LINK_SAVE_LIMITER: allowSaves,
+        });
+        expect(response.status).toBe(500);
+        const logged = log.mock.calls.flat().map(errorText);
+        expect(logged).toHaveLength(1);
+        expect(logged[0]).toContain("no such table: link_scrapes");
+        for (const value of ["private-user", "privatesearch", "private-url"])
+          expect(logged[0]).not.toContain(value);
+      } finally {
+        log.mockRestore();
+      }
     });
   }
 });

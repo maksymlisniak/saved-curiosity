@@ -1159,3 +1159,30 @@ describe("scrape ownership and limits", () => {
     });
   });
 });
+
+describe("failed cleanup query", () => {
+  it("does not expose the R2 key when the cleanup record cannot be deleted", async () => {
+    // Everything a logged error can show, including the errors that caused it.
+    const errorText = (error: unknown): string =>
+      error instanceof Error
+        ? [error.message, error.stack, errorText(error.cause)].join("\n")
+        : String(error);
+    await getDb(testDb.database)
+      .insert(scrapeCleanup)
+      .values({ key: "private-key", notBefore: 0 });
+    await testDb.database
+      .prepare(
+        "CREATE TRIGGER reject_cleanup BEFORE DELETE ON scrape_cleanup BEGIN SELECT RAISE(ABORT, 'cleanup unavailable'); END",
+      )
+      .run();
+    const error = await cleanupScrapeObjects({
+      DB: testDb.database,
+      SCRAPE_CONTENT: { delete: async () => {} } as unknown as R2Bucket,
+    }).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(errorText(error)).toContain("cleanup unavailable");
+    expect(errorText(error)).not.toContain("private-key");
+  });
+});

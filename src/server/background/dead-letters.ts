@@ -1,5 +1,5 @@
 import type { D1Database, Message } from "@cloudflare/workers-types";
-import { getDb } from "../db/db";
+import { getDb, withD1Errors } from "../db/db";
 import { deadLetterReceipts } from "../db/schema";
 import { errorType } from "./logging";
 import { jobFingerprint } from "./job-fingerprint";
@@ -51,19 +51,22 @@ export async function recordDeadLetter(
       body?.userId,
       task === "scrape" ? body?.key : body?.contentKey,
     );
-    await getDb(database)
-      .insert(deadLetterReceipts)
-      .values({
-        id: crypto.randomUUID(),
-        queue,
-        messageId: message.id,
-        task,
-        linkId,
-        jobFingerprint: fingerprint,
-      })
-      .onConflictDoNothing({
-        target: [deadLetterReceipts.queue, deadLetterReceipts.messageId],
-      });
+    await withD1Errors(
+      getDb(database)
+        .insert(deadLetterReceipts)
+        .values({
+          id: crypto.randomUUID(),
+          queue,
+          messageId: message.id,
+          task,
+          linkId,
+          jobFingerprint: fingerprint,
+        })
+        .onConflictDoNothing({
+          target: [deadLetterReceipts.queue, deadLetterReceipts.messageId],
+        })
+        .run(),
+    );
     message.ack();
   } catch (error) {
     console.error({
