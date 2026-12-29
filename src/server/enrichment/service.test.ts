@@ -737,17 +737,25 @@ describe("background enrichment", () => {
     const waiting = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let duplicate!: () => void;
+    const duplicated = new Promise<void>((resolve) => {
+      duplicate = resolve;
+    });
     const run = mock(async () => {
       started();
+      if (run.mock.calls.length > 1) duplicate();
       await waiting;
       return { response: { summary: "Summary", keyPoints: [], tags: [] } };
     });
     const env = { DB: testDb.database, SCRAPE_CONTENT: bucket, AI: { run } };
     const first = processEnrichment(jobs[0], env);
     await entered;
-    await processEnrichment(jobs[0], env);
+    const second = processEnrichment(jobs[0], env);
+    await Promise.race([second, duplicated]);
+    const callsBeforeRelease = run.mock.calls.length;
     release();
-    await first;
+    await Promise.all([first, second]);
+    expect(callsBeforeRelease).toBe(1);
     expect(run).toHaveBeenCalledTimes(1);
   });
 });
@@ -1014,5 +1022,206 @@ describe("background failure logs", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("enrichment ownership and limits", () => {
+  const bucket = {
+    get: async () => ({ size: 4, text: async () => "Page" }),
+  } as unknown as R2Bucket;
+  const answer = (...names: string[]) => ({
+    response: { summary: "Summary", keyPoints: [], tags: names },
+  });
+  async function createJob(
+    userId = "alice",
+    values: Partial<typeof linkEnrichments.$inferInsert> = {},
+  ): Promise<EnrichmentJob> {
+    const db = getDb(testDb.database);
+    const [link] = await db
+      .insert(links)
+      .values({
+        userId,
+        url: "https://example.com",
+        title: "Example",
+        host: "example.com",
+      })
+      .returning();
+    await db
+      .insert(linkEnrichments)
+      .values({ linkId: link.id, contentKey: "content", ...values });
+    return {
+      kind: "enrichment",
+      linkId: link.id,
+      userId,
+      contentKey: "content",
+    };
+  }
+  const getState = (job: EnrichmentJob) =>
+    getDb(testDb.database)
+      .select()
+      .from(linkEnrichments)
+      .where(eq(linkEnrichments.linkId, job.linkId))
+      .get();
+
+  it("does not save a failure after another worker takes the lease", async () => {
+    const job = await createJob();
+    let replaced: Awaited<ReturnType<typeof getState>>;
+    await processEnrichment(job, {
+      DB: testDb.database,
+      SCRAPE_CONTENT: bucket,
+      AI: {
+        run: async () => {
+          await getDb(testDb.database)
+            .update(linkEnrichments)
+            .set({
+              lease: "new-owner",
+              leaseUntil: Math.floor(Date.now() / 1000) + 300,
+            })
+            .where(eq(linkEnrichments.linkId, job.linkId));
+          replaced = await getState(job);
+          throw new Error("unavailable");
+        },
+      },
+    });
+    expect(replaced).toMatchObject({ lease: "new-owner" });
+    expect(await getState(job)).toEqual(replaced);
+  });
+
+  it("saves neither the result nor its tags after the lease expires during the call", async () => {
+    const db = getDb(testDb.database);
+    const job = await createJob();
+    let expired: Awaited<ReturnType<typeof getState>>;
+    await processEnrichment(job, {
+      DB: testDb.database,
+      SCRAPE_CONTENT: bucket,
+      AI: {
+        run: async () => {
+          await db
+            .update(linkEnrichments)
+            .set({ leaseUntil: 0 })
+            .where(eq(linkEnrichments.linkId, job.linkId));
+          expired = await getState(job);
+          return answer("Late");
+        },
+      },
+    });
+    expect(expired).toMatchObject({ status: "pending", leaseUntil: 0 });
+    expect(await getState(job)).toEqual(expired);
+    expect(await db.select().from(tags)).toHaveLength(0);
+    expect(await db.select().from(linkTags)).toHaveLength(0);
+  });
+
+  it("ignores a message that names another user", async () => {
+    const job = await createJob();
+    const before = await getState(job);
+    const run = mock(async () => answer());
+    await processEnrichment(
+      { ...job, userId: "bob" },
+      { DB: testDb.database, SCRAPE_CONTENT: bucket, AI: { run } },
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(await getState(job)).toEqual(before);
+  });
+
+  it("links each user's page to that user's own tag of the same name", async () => {
+    const db = getDb(testDb.database);
+    const jobs = [await createJob("alice"), await createJob("bob")];
+    for (const job of jobs)
+      await processEnrichment(job, {
+        DB: testDb.database,
+        SCRAPE_CONTENT: bucket,
+        AI: { run: async () => answer("Web") },
+      });
+    expect(
+      await db
+        .select({ linkId: linkTags.linkId, owner: tags.userId })
+        .from(linkTags)
+        .innerJoin(tags, eq(tags.id, linkTags.tagId))
+        .orderBy(linkTags.linkId, tags.userId),
+    ).toEqual(jobs.map((job) => ({ linkId: job.linkId, owner: job.userId })));
+  });
+
+  it("releases the lease and keeps the attempt count when the app's daily limit is reached", async () => {
+    const job = await createJob("alice", { attempts: 2 });
+    await testDb.database
+      .prepare("INSERT INTO ai_daily_usage(day, requests) VALUES (?, 1)")
+      .bind("2030-01-01")
+      .run();
+    const run = mock(async () => answer());
+    const clock = spyOn(Date, "now").mockImplementation(() =>
+      Date.UTC(2030, 0, 1, 12),
+    );
+    try {
+      await processEnrichment(job, {
+        DB: testDb.database,
+        SCRAPE_CONTENT: bucket,
+        AI: { run },
+        AI_DAILY_REQUEST_LIMIT: "1",
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(await getState(job)).toMatchObject({
+      status: "pending",
+      attempts: 2,
+      lastError: "local_quota",
+      lease: null,
+      leaseUntil: null,
+      retryAt: Date.UTC(2030, 0, 2) / 1000,
+    });
+  });
+
+  it("stops waiting for the AI after 240 seconds and schedules a retry", async () => {
+    const job = await createJob();
+    const time = Date.UTC(2030, 0, 1);
+    const clock = spyOn(Date, "now").mockImplementation(() => time);
+    // Hold back only long timers: Miniflare needs its own short ones.
+    const timers: { delay: number; fire: () => void }[] = [];
+    const setTimer = globalThis.setTimeout;
+    const timer = spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: (...args: unknown[]) => void,
+      delay = 0,
+      ...args: unknown[]
+    ) => {
+      if (delay < 10_000) return setTimer(callback, delay, ...args);
+      timers.push({ delay, fire: () => callback(...args) });
+      return setTimer(() => {}, 0);
+    }) as typeof setTimeout);
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    try {
+      const task = processEnrichment(job, {
+        DB: testDb.database,
+        SCRAPE_CONTENT: bucket,
+        AI: {
+          run: () => {
+            started();
+            return new Promise<never>(() => {});
+          },
+        },
+      });
+      await entered;
+      const due = timers.filter(({ delay }) => delay <= 240_000);
+      expect(due.map(({ delay }) => delay)).toEqual([240_000]);
+      expect(await getState(job)).toMatchObject({ attempts: 0, retryAt: null });
+      due[0].fire();
+      await task;
+    } finally {
+      timer.mockRestore();
+      clock.mockRestore();
+    }
+    const state = await getState(job);
+    expect(state).toMatchObject({
+      status: "pending",
+      attempts: 1,
+      lastError: "timeout",
+      lease: null,
+      leaseUntil: null,
+    });
+    expect(state!.retryAt!).toBeGreaterThanOrEqual(time / 1000 + 60);
+    expect(state!.retryAt!).toBeLessThan(time / 1000 + 120);
   });
 });

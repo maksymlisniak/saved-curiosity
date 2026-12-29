@@ -3,7 +3,12 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 import { eq } from "drizzle-orm";
 import { useTestDatabase } from "../../../test/database";
 import { getDb } from "../db/db";
-import { links, linkScrapes, scrapeCleanup } from "../db/schema";
+import {
+  firecrawlReservations,
+  links,
+  linkScrapes,
+  scrapeCleanup,
+} from "../db/schema";
 import {
   cleanupScrapeObjects,
   processScrape as processScrapeImplementation,
@@ -620,7 +625,12 @@ describe("scrape processing", () => {
     const wait = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let duplicate!: () => void;
+    const duplicated = new Promise<void>((resolve) => {
+      duplicate = resolve;
+    });
     const fetcher = mock(async () => {
+      if (fetcher.mock.calls.length > 1) duplicate();
       await wait;
       return Response.json({ success: true, data: { markdown: "# Page" } });
     });
@@ -635,9 +645,12 @@ describe("scrape processing", () => {
     const first = processScrape(job, env);
     while (fetcher.mock.calls.length === 0)
       await new Promise((resolve) => setTimeout(resolve, 5));
-    await processScrape(job, env);
+    const second = processScrape(job, env);
+    await Promise.race([second, duplicated]);
+    const callsBeforeRelease = fetcher.mock.calls.length;
     release();
-    await first;
+    await Promise.all([first, second]);
+    expect(callsBeforeRelease).toBe(1);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(put).toHaveBeenCalledTimes(1);
   });
@@ -937,5 +950,212 @@ describe("background metadata failure", () => {
     expect(scrape!.scrapeRetryAt!).toBeGreaterThan(
       Math.floor(Date.now() / 1000),
     );
+  });
+});
+
+describe("scrape ownership and limits", () => {
+  const key = "scrapes/test.md";
+  const createPendingLink = () =>
+    createLink({
+      userId: "user_a",
+      url: "https://example.com",
+      title: "Original title",
+      description: "Original description",
+      image: "https://example.com/original.png",
+      host: "example.com",
+      scrapeStatus: "pending",
+      scrapeKey: key,
+    });
+  const getJob = (linkId: number) =>
+    getDb(testDb.database)
+      .select()
+      .from(linkScrapes)
+      .where(eq(linkScrapes.linkId, linkId))
+      .get();
+  const pageResponse = () =>
+    Response.json({
+      success: true,
+      data: {
+        markdown: "# Page",
+        metadata: {
+          title: "New title",
+          description: "New description",
+          ogImage: "https://example.com/new.png",
+        },
+      },
+    });
+  // Keeps objects like R2 does, so a test can check what is left.
+  const memoryBucket = (onPut: () => Promise<void> = async () => {}) => {
+    const objects = new Map<string, string>();
+    const bucket = {
+      put: async (name: string, value: string) => {
+        objects.set(name, value);
+        await onPut();
+        return null;
+      },
+      delete: async (name: string) => {
+        objects.delete(name);
+      },
+    } as unknown as R2Bucket;
+    return { objects, bucket };
+  };
+
+  for (const outcome of ["success", "failure"] as const) {
+    it(`leaves the job and page details unchanged when a replaced worker ends with ${outcome}`, async () => {
+      const db = getDb(testDb.database);
+      const link = await createPendingLink();
+      let replaced: Awaited<ReturnType<typeof getJob>>;
+      globalThis.fetch = mock(async () => {
+        await db
+          .update(linkScrapes)
+          .set({
+            scrapeLease: "new-owner",
+            scrapeLeaseUntil: Math.floor(Date.now() / 1000) + 120,
+          })
+          .where(eq(linkScrapes.linkId, link.id));
+        replaced = await getJob(link.id);
+        return outcome === "success"
+          ? pageResponse()
+          : new Response(null, { status: 503 });
+      }) as unknown as typeof fetch;
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: memoryBucket().bucket,
+          FIRECRAWL_API_KEY: "test",
+        },
+      );
+      expect(replaced).toMatchObject({ scrapeLease: "new-owner" });
+      expect(await getJob(link.id)).toEqual(replaced);
+      expect(
+        await db.select().from(links).where(eq(links.id, link.id)).get(),
+      ).toEqual(link);
+    });
+  }
+
+  it("keeps new content when cleanup runs between the R2 write and the D1 save", async () => {
+    const db = getDb(testDb.database);
+    const link = await createPendingLink();
+    globalThis.fetch = mock(async () =>
+      pageResponse(),
+    ) as unknown as typeof fetch;
+    let time = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => time);
+    let cleanups = 0;
+    const { objects, bucket } = memoryBucket(async () => {
+      // The worker may still hold its lease this long after the write.
+      time += 119_000;
+      await cleanupScrapeObjects({
+        DB: testDb.database,
+        SCRAPE_CONTENT: bucket,
+      });
+      cleanups++;
+    });
+    try {
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: bucket,
+          FIRECRAWL_API_KEY: "test",
+        },
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    expect(cleanups).toBe(1);
+    const job = await getJob(link.id);
+    expect(job).toMatchObject({ scrapeStatus: "complete" });
+    expect([...objects.keys()]).toEqual([job!.scrapeContentKey!]);
+    expect(await db.select().from(scrapeCleanup)).toHaveLength(0);
+  });
+
+  it("does not clean up an object before its time", async () => {
+    const db = getDb(testDb.database);
+    const { objects, bucket } = memoryBucket();
+    objects.set("due", "old");
+    objects.set("later", "new");
+    const later = {
+      key: "later",
+      notBefore: Math.floor(Date.now() / 1000) + 3600,
+    };
+    await db
+      .insert(scrapeCleanup)
+      .values([{ key: "due", notBefore: 0 }, later]);
+    await cleanupScrapeObjects({ DB: testDb.database, SCRAPE_CONTENT: bucket });
+    expect([...objects.keys()]).toEqual(["later"]);
+    expect(await db.select().from(scrapeCleanup)).toEqual([later]);
+  });
+
+  for (const [name, settings] of [
+    ["the Firecrawl key is missing", { FIRECRAWL_API_KEY: "" }],
+    ...["FIRECRAWL_MAX_CONCURRENCY", "FIRECRAWL_REQUESTS_PER_MINUTE"].flatMap(
+      (variable) =>
+        ["0", "abc", "1.5"].map(
+          (value) =>
+            [`${variable} is ${value}`, { [variable]: value }] as const,
+        ),
+    ),
+  ] as const) {
+    it(`fails without a reservation or request when ${name}`, async () => {
+      const link = await createPendingLink();
+      const provider = mock(async () => pageResponse());
+      globalThis.fetch = provider as unknown as typeof fetch;
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: memoryBucket().bucket,
+          FIRECRAWL_API_KEY: "test",
+          ...settings,
+        },
+      );
+      expect(provider).not.toHaveBeenCalled();
+      expect(
+        await getDb(testDb.database).select().from(firecrawlReservations),
+      ).toHaveLength(0);
+      expect(await getJob(link.id)).toMatchObject({
+        scrapeStatus: "failed",
+        scrapeError: "configuration_error",
+        scrapeRetryAt: null,
+      });
+    });
+  }
+
+  it("releases the lease and waits 60 seconds when Firecrawl has no capacity", async () => {
+    const link = await createPendingLink();
+    const provider = mock(async () => pageResponse());
+    globalThis.fetch = provider as unknown as typeof fetch;
+    const time = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await getDb(testDb.database)
+        .insert(firecrawlReservations)
+        .values({
+          id: "other-job",
+          startedAt: time,
+          activeUntil: time + 120_000,
+        });
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: memoryBucket().bucket,
+          FIRECRAWL_API_KEY: "test",
+          FIRECRAWL_MAX_CONCURRENCY: "1",
+        },
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    expect(provider).not.toHaveBeenCalled();
+    expect(await getJob(link.id)).toMatchObject({
+      scrapeStatus: "pending",
+      scrapeAttempts: 0,
+      scrapeLease: null,
+      scrapeLeaseUntil: null,
+      scrapeRetryAt: Math.floor(time / 1000) + 60,
+    });
   });
 });

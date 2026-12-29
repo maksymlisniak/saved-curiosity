@@ -523,3 +523,50 @@ describe("retry enrichment", () => {
     ).toMatchObject({ status: "pending", attempts: 0, lastError: null });
   });
 });
+
+describe("retry enrichment protection", () => {
+  for (const [name, userId, status] of [
+    ["another user's failed job", "other_user", "failed"],
+    ["a complete job", "user_test", "complete"],
+    ["a pending job", "user_test", "pending"],
+  ] as const) {
+    it(`does not restart ${name}`, async () => {
+      const db = getDb(testDb.database);
+      const [link] = await db
+        .insert(links)
+        .values({
+          userId,
+          url: "https://example.com/retry",
+          title: "Example",
+          host: "example.com",
+        })
+        .returning();
+      await db.insert(linkEnrichments).values({
+        linkId: link.id,
+        contentKey: "content",
+        status,
+        attempts: 3,
+        lastError: "timeout",
+      });
+      const before = await db.select().from(linkEnrichments);
+      const jobs: unknown[] = [];
+      const response = await app.request(
+        `/api/links/${link.id}/retry/enrichment`,
+        { method: "POST" },
+        {
+          ...bindings,
+          DB: testDb.database,
+          LINK_SAVE_LIMITER: allowSaves,
+          ENRICH_QUEUE: {
+            send: async (job: unknown) => {
+              jobs.push(job);
+            },
+          },
+        },
+      );
+      expect(response.status).toBe(404);
+      expect(await db.select().from(linkEnrichments)).toEqual(before);
+      expect(jobs).toEqual([]);
+    });
+  }
+});

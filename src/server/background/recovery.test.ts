@@ -281,3 +281,97 @@ describe("background recovery dispatch", () => {
     expect(send).toHaveBeenCalledTimes(5);
   });
 });
+
+describe("exhausted jobs from the old retry policy", () => {
+  const createJobs = async (
+    table: "link_scrapes" | "link_enrichments",
+    errors: string[],
+  ) => {
+    for (const [index, error] of errors.entries()) {
+      await testDb.database
+        .prepare(
+          "INSERT INTO links(id,user_id,url,title,host) VALUES (?,'u','https://example.com','Example','example.com')",
+        )
+        .bind(index + 1)
+        .run();
+      await testDb.database
+        .prepare(
+          table === "link_scrapes"
+            ? "INSERT INTO link_scrapes(link_id,scrape_key,scrape_status,scrape_attempts,scrape_error) VALUES (?,'key','failed',5,?)"
+            : "INSERT INTO link_enrichments(link_id,content_key,status,attempts,last_error) VALUES (?,'key','failed',5,?)",
+        )
+        .bind(index + 1, error)
+        .run();
+    }
+  };
+  // Six to seven hours ahead; the margin covers the time the test itself takes.
+  const expectDelayed = (times: number[]) => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const time of times) {
+      expect(time).toBeGreaterThan(now + 21600 - 60);
+      expect(time).toBeLessThan(now + 25200 + 60);
+    }
+  };
+
+  it("reschedules every temporary scrape error and no other", async () => {
+    const temporary = [
+      "request_failed",
+      "request_failed:408",
+      "request_failed:429",
+      "request_failed:503",
+      "invalid_response",
+      "internal_error",
+      "page_unavailable:408",
+      "page_unavailable:429",
+      "page_unavailable:503",
+    ];
+    await createJobs("link_scrapes", [
+      ...temporary,
+      "request_failed:403",
+      "page_unavailable:403",
+      "page_not_found:404",
+      "configuration_error",
+    ]);
+    const send = mock(async () => {});
+    await recoverPendingScrapes({
+      DB: testDb.database,
+      SCRAPE_QUEUE: { send },
+    });
+    const { results } = await testDb.database
+      .prepare(
+        "SELECT scrape_error AS error, scrape_retry_at AS retryAt FROM link_scrapes WHERE scrape_status = 'pending' ORDER BY link_id",
+      )
+      .all<{ error: string; retryAt: number }>();
+    expect(results.map((row) => row.error)).toEqual(temporary);
+    expectDelayed(results.map((row) => row.retryAt));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("reschedules every temporary AI error and no other", async () => {
+    const temporary = [
+      "invalid_json",
+      "invalid_response",
+      "timeout",
+      "processing_error",
+    ];
+    await createJobs("link_enrichments", [
+      ...temporary,
+      "provider_error:3042",
+      "configuration_error",
+      "content_too_large",
+    ]);
+    const send = mock(async () => {});
+    await recoverPendingEnrichments({
+      DB: testDb.database,
+      ENRICH_QUEUE: { send },
+    });
+    const { results } = await testDb.database
+      .prepare(
+        "SELECT last_error AS error, retry_at AS retryAt FROM link_enrichments WHERE status = 'pending' ORDER BY link_id",
+      )
+      .all<{ error: string; retryAt: number }>();
+    expect(results.map((row) => row.error)).toEqual(temporary);
+    expectDelayed(results.map((row) => row.retryAt));
+    expect(send).not.toHaveBeenCalled();
+  });
+});
