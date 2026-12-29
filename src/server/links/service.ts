@@ -9,7 +9,7 @@ import {
   tags,
   scrapeCleanup,
 } from "../db/schema";
-import { parsePublicUrl } from "./public-url";
+import { parsePublicUrl } from "../public-url";
 
 export function createLinksService(database: D1Database, userId: string) {
   return {

@@ -8,7 +8,7 @@ import {
   ENRICHMENT_MODEL,
 } from "./generate";
 import { ZodError } from "zod";
-import { errorType, retryDetails } from "../background/logging";
+import { errorType, retryDetails } from "../log";
 import {
   AiTimeoutError,
   ContentTooLargeError,

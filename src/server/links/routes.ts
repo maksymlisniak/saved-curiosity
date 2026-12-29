@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../middlewares/auth";
 import { z } from "zod";
 import { createLinksService } from "./service";
-import { InvalidPublicUrlError } from "./public-url";
+import { InvalidPublicUrlError } from "../public-url";
 import { renderBookmarks } from "./bookmarks";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";

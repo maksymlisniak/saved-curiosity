@@ -11,9 +11,9 @@ import { scrapePage, ScrapeError } from "./firecrawl";
 import type { EnrichmentJob } from "../enrichment/service";
 import { dispatchEnrichment } from "../enrichment/dispatch";
 import { retryDelay } from "../retry";
-import { errorType, retryDetails } from "../background/logging";
-import { fetchLinkMetadata, LinkFetchError } from "../links/metadata";
-import { InvalidPublicUrlError } from "../links/public-url";
+import { errorType, retryDetails } from "../log";
+import { fetchLinkMetadata, LinkFetchError } from "./metadata";
+import { InvalidPublicUrlError } from "../public-url";
 import { recoverExhausted } from "../background/recover-exhausted";
 
 export type ScrapeJob = { linkId: number; userId: string; key: string };

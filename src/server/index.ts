@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { adminRoutes } from "./admin/routes";
-import { errorType } from "./background/logging";
+import { errorType } from "./log";
 import { deadLetterTask, recordDeadLetter } from "./background/dead-letters";
 import { createLinksRoutes } from "./links/routes";
 import {

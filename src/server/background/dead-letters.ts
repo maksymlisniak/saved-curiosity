@@ -1,7 +1,7 @@
 import type { D1Database, Message } from "@cloudflare/workers-types";
 import { getDb, withD1Errors } from "../db/db";
 import { deadLetterReceipts } from "../db/schema";
-import { errorType } from "./logging";
+import { errorType } from "../log";
 import { jobFingerprint } from "./job-fingerprint";
 
 const deadLetterQueues: Record<string, "scrape" | "enrichment"> = {

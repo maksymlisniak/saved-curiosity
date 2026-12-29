@@ -3,7 +3,7 @@ import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";
 import { linkEnrichments, links } from "../db/schema";
 import type { EnrichmentJob } from "./service";
-import { errorType } from "../background/logging";
+import { errorType } from "../log";
 import { recoverExhausted } from "../background/recover-exhausted";
 
 type Queue = { send(job: EnrichmentJob): Promise<void> };

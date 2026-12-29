@@ -95,7 +95,7 @@ This diagram shows the usual successful path. Section 6 explains what happens on
 
 The original submitted URL remains on the link record. URL and redirect validation alone does not establish complete protection against every DNS-rebinding scenario; Firecrawl's network guarantees have not been independently established either.
 
-Code: [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts), [`src/server/links/public-url.ts`](./src/server/links/public-url.ts).
+Code: [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts), [`src/server/public-url.ts`](./src/server/public-url.ts).
 
 ### Step 2: Prepare the page — scrape
 
@@ -106,7 +106,7 @@ Code: [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server
 
 Currently, the direct metadata request runs **before** Firecrawl. Certain failures in that request prevent the Firecrawl step, even if Firecrawl could have reached the page. The saved link remains in the library.
 
-Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/links/metadata.ts`](./src/server/links/metadata.ts).
+Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts).
 
 ### Step 3: AI enrichment
 
@@ -201,7 +201,7 @@ The working directory, GitHub `main`, and deployed Worker can contain different 
 | --- | --- |
 | Which HTTP routes and background handlers exist? | [`src/server/index.ts`](./src/server/index.ts) |
 | How is a link saved or deleted? | [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts) |
-| Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/links/metadata.ts`](./src/server/links/metadata.ts) |
+| Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts) |
 | Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts) |
 | Where are job states, timers, and fields defined? | [`src/server/db/schema.ts`](./src/server/db/schema.ts), [`src/server/retry.ts`](./src/server/retry.ts) |
 | What happens to lost or problematic jobs? | [`src/server/background/`](./src/server/background/), [`src/server/admin/issues.ts`](./src/server/admin/issues.ts) |
