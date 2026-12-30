@@ -405,6 +405,24 @@ describe("links endpoints", () => {
 });
 
 describe("retry failed jobs", () => {
+  it("answers 404 for a failed scrape with an empty key", async () => {
+    const db = getDb(testDb.database);
+    await db.insert(links).values({
+      id: 1,
+      userId: "user_test",
+      url: "https://example.com",
+      host: "example.com",
+      title: "Example",
+    });
+    await db
+      .insert(linkScrapes)
+      .values({ linkId: 1, scrapeStatus: "failed", scrapeKey: "" });
+    const response = await request("/api/links/1/retry/scrape", {
+      method: "POST",
+    });
+    expect(response.status).toBe(404);
+  });
+
   it("only resets the caller's failed task and survives enqueue failure", async () => {
     const db = getDb(testDb.database);
     const [own, other] = await db
@@ -567,6 +585,86 @@ describe("retry enrichment protection", () => {
       expect(response.status).toBe(404);
       expect(await db.select().from(linkEnrichments)).toEqual(before);
       expect(jobs).toEqual([]);
+    });
+  }
+});
+
+describe("failed queue sends", () => {
+  const offline = {
+    send: async () => {
+      throw new Error("offline");
+    },
+  };
+  for (const [name, path, status, event, message] of [
+    [
+      "a save",
+      "",
+      201,
+      "scrape_enqueue_failed",
+      "Could not enqueue a scrape task.",
+    ],
+    [
+      "a scrape retry",
+      "/1/retry/scrape",
+      202,
+      "scrape_enqueue_failed",
+      "Could not enqueue a manually retried scrape task.",
+    ],
+    [
+      "an enrichment retry",
+      "/1/retry/enrichment",
+      202,
+      "ai_enrichment_enqueue_failed",
+      "Could not enqueue a manually retried AI task.",
+    ],
+  ] as const) {
+    it(`answers ${name} as usual and logs what was not sent`, async () => {
+      const db = getDb(testDb.database);
+      if (path) {
+        await db.insert(links).values({
+          id: 1,
+          userId: "user_test",
+          url: "https://example.com",
+          title: "Example",
+          host: "example.com",
+        });
+        await db
+          .insert(linkScrapes)
+          .values({ linkId: 1, scrapeStatus: "failed", scrapeKey: "job" });
+        await db
+          .insert(linkEnrichments)
+          .values({ linkId: 1, contentKey: "content", status: "failed" });
+      }
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const response = await app.request(
+          `/api/links${path}`,
+          {
+            method: "POST",
+            body: JSON.stringify({ url: "https://example.com" }),
+          },
+          {
+            ...bindings,
+            DB: testDb.database,
+            LINK_SAVE_LIMITER: allowSaves,
+            SCRAPE_QUEUE: offline,
+            ENRICH_QUEUE: offline,
+          },
+        );
+        expect(response.status).toBe(status);
+        expect(log.mock.calls).toEqual([
+          [
+            {
+              event,
+              message,
+              linkId: 1,
+              nextAction: "The task remains in D1; cron can retry delivery.",
+            },
+          ],
+        ]);
+      } finally {
+        log.mockRestore();
+      }
     });
   }
 });

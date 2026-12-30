@@ -46,7 +46,7 @@ export async function recoverPendingEnrichments(env: {
   DB: D1Database;
   ENRICH_QUEUE: Queue;
 }) {
-  await recoverExhausted(env.DB, "enrichment");
+  await recoverExhausted(env.DB);
   const db = getDb(env.DB);
   await withD1Errors(
     db.run(

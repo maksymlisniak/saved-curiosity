@@ -1,8 +1,5 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
-import { and, eq, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { pageContent } from "../content";
-import { getDb, withD1Errors } from "../db/db";
-import { links, linkScrapes, scrapeCleanup } from "../db/schema";
 import { classifyScrapeError, ScrapeError, type ScrapePhase } from "./errors";
 import type { EnrichmentJob } from "../enrichment/service";
 import { dispatchEnrichment } from "../enrichment/dispatch";
@@ -14,98 +11,65 @@ import { errorType, retryDetails } from "../log";
 import { fetchLinkMetadata, LinkFetchError } from "./metadata";
 import { scrapingRepository } from "./repository";
 import { InvalidPublicUrlError } from "../public-url";
-import { recoverExhausted } from "../background/recover-exhausted";
 
 export type ScrapeJob = { linkId: number; userId: string; key: string };
-const LEASE_SECONDS = 120;
 const CLEANUP_DELAY_SECONDS = 20 * 60;
 const now = () => Math.floor(Date.now() / 1000);
 
-export async function recoverPendingScrapes(env: {
-  DB: D1Database;
-  SCRAPE_QUEUE: { send(job: ScrapeJob): Promise<void> };
-}) {
-  await recoverExhausted(env.DB, "scrape");
-  const db = getDb(env.DB);
-  const time = now();
-  const pending = await withD1Errors(
-    db
-      .select({
-        id: links.id,
-        userId: links.userId,
-        key: linkScrapes.scrapeKey,
-      })
-      .from(linkScrapes)
-      .innerJoin(links, eq(links.id, linkScrapes.linkId))
-      .where(
-        and(
-          eq(linkScrapes.scrapeStatus, "pending"),
-          isNotNull(linkScrapes.scrapeKey),
-          or(
-            isNull(linkScrapes.recoveryNextAt),
-            lte(linkScrapes.recoveryNextAt, time),
-          ),
-          or(
-            isNull(linkScrapes.scrapeLeaseUntil),
-            lt(linkScrapes.scrapeLeaseUntil, now()),
-          ),
-          or(
-            isNull(linkScrapes.scrapeRetryAt),
-            lt(linkScrapes.scrapeRetryAt, now()),
-          ),
-        ),
-      )
-      .orderBy(links.createdAt, links.id)
-      .limit(100)
-      .all(),
+type QueueEnv = { SCRAPE_QUEUE: { send(job: ScrapeJob): Promise<void> } };
+
+async function send(env: QueueEnv, job: ScrapeJob, message: string) {
+  try {
+    await env.SCRAPE_QUEUE.send(job);
+  } catch {
+    console.error({
+      event: "scrape_enqueue_failed",
+      message,
+      linkId: job.linkId,
+      nextAction: "The task remains in D1; cron can retry delivery.",
+    });
+  }
+}
+
+/** Sends the first message after a save. A failed send is only logged. */
+export async function enqueueScrape(env: QueueEnv, job: ScrapeJob) {
+  await send(env, job, "Could not enqueue a scrape task.");
+}
+
+/** Starts a failed job again. Returns false when this user has no failed job for the link. */
+export async function retryScrape(
+  env: QueueEnv & { DB: D1Database },
+  userId: string,
+  linkId: number,
+): Promise<boolean> {
+  const key = await scrapingRepository(env.DB).reset(linkId, userId);
+  if (!key) return false;
+  await send(
+    env,
+    { linkId, userId, key },
+    "Could not enqueue a manually retried scrape task.",
   );
-  for (const link of pending)
-    if (link.key) {
+  return true;
+}
+
+export async function recoverPendingScrapes(
+  env: QueueEnv & { DB: D1Database },
+) {
+  const scrapes = scrapingRepository(env.DB);
+  await scrapes.rescheduleExhausted();
+  for (const { linkId, userId, key } of await scrapes.dueJobs(now()))
+    if (key) {
       let phase = "reserve_dispatch";
       try {
-        const dispatchTime = now();
-        const [marked] = await withD1Errors(
-          db
-            .update(linkScrapes)
-            .set({
-              recoveryNextAt: sql`${dispatchTime} + CASE WHEN ${linkScrapes.recoveryAttempts} >= 4 THEN 21600 ELSE 900 END`,
-              recoveryAttempts: sql`${linkScrapes.recoveryAttempts} + 1`,
-            })
-            .where(
-              and(
-                eq(linkScrapes.linkId, link.id),
-                eq(linkScrapes.scrapeKey, link.key),
-                eq(linkScrapes.scrapeStatus, "pending"),
-                or(
-                  isNull(linkScrapes.recoveryNextAt),
-                  lte(linkScrapes.recoveryNextAt, dispatchTime),
-                ),
-                or(
-                  isNull(linkScrapes.scrapeLeaseUntil),
-                  lt(linkScrapes.scrapeLeaseUntil, dispatchTime),
-                ),
-                or(
-                  isNull(linkScrapes.scrapeRetryAt),
-                  lt(linkScrapes.scrapeRetryAt, dispatchTime),
-                ),
-              ),
-            )
-            .returning({ id: linkScrapes.linkId })
-            .all(),
-        );
-        if (!marked) continue;
+        if (!(await scrapes.markDispatched(linkId, key, now()))) continue;
         phase = "enqueue";
-        await env.SCRAPE_QUEUE.send({
-          linkId: link.id,
-          userId: link.userId,
-          key: link.key,
-        });
+        await env.SCRAPE_QUEUE.send({ linkId, userId, key });
       } catch (error) {
         console.error({
           event: "scrape_recovery_enqueue_failed",
           message: "Cron could not reserve or enqueue a pending scrape task.",
           phase,
-          linkId: link.id,
+          linkId,
           errorType: errorType(error),
           nextAction:
             "The task remains in D1; a later cron run can retry delivery.",
@@ -119,45 +83,15 @@ export async function cleanupScrapeObjects(env: {
   DB: D1Database;
   SCRAPE_CONTENT: R2Bucket;
 }) {
-  const db = getDb(env.DB);
+  const scrapes = scrapingRepository(env.DB);
   const stored = pageContent(env.SCRAPE_CONTENT);
-  const candidates = await withD1Errors(
-    db
-      .select()
-      .from(scrapeCleanup)
-      .where(lt(scrapeCleanup.notBefore, now()))
-      .limit(100)
-      .all(),
-  );
-  for (const candidate of candidates) {
-    const referenced = await withD1Errors(
-      db
-        .select({ id: linkScrapes.linkId })
-        .from(linkScrapes)
-        .where(eq(linkScrapes.scrapeContentKey, candidate.key))
-        .get(),
-    );
-    if (referenced) {
-      await withD1Errors(
-        db
-          .delete(scrapeCleanup)
-          .where(
-            and(
-              eq(scrapeCleanup.key, candidate.key),
-              sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.scrapeContentKey} = ${candidate.key})`,
-            ),
-          )
-          .run(),
-      );
+  for (const { key } of await scrapes.cleanupCandidates(now())) {
+    if (await scrapes.isReferenced(key)) {
+      await scrapes.forgetReferenced(key);
       continue;
     }
-    await stored.remove(candidate.key);
-    await withD1Errors(
-      db
-        .delete(scrapeCleanup)
-        .where(eq(scrapeCleanup.key, candidate.key))
-        .run(),
-    );
+    await stored.remove(key);
+    await scrapes.forgetCleanup(key);
   }
 }
 
@@ -173,47 +107,11 @@ export async function processScrape(
     metadataFetch?: typeof fetch;
   },
 ) {
-  const db = getDb(env.DB);
   const savedLinks = linksRepository(env.DB);
   const scrapes = scrapingRepository(env.DB);
-  const condition = and(
-    eq(linkScrapes.linkId, job.linkId),
-    eq(linkScrapes.scrapeKey, job.key),
-    sql`exists (select 1 from ${links} where ${links.id} = ${linkScrapes.linkId} and ${links.userId} = ${job.userId})`,
-  );
   const lease = crypto.randomUUID();
-  const [scrape] = await withD1Errors(
-    db
-      .update(linkScrapes)
-      .set({
-        scrapeLease: lease,
-        scrapeLeaseUntil: now() + LEASE_SECONDS,
-        recoveryNextAt: null,
-        recoveryAttempts: 0,
-      })
-      .where(
-        and(
-          condition,
-          eq(linkScrapes.scrapeStatus, "pending"),
-          or(
-            isNull(linkScrapes.scrapeLeaseUntil),
-            lt(linkScrapes.scrapeLeaseUntil, now()),
-          ),
-          or(
-            isNull(linkScrapes.scrapeRetryAt),
-            lt(linkScrapes.scrapeRetryAt, now()),
-          ),
-        ),
-      )
-      .returning()
-      .all(),
-  );
+  const scrape = await scrapes.claim(job, lease, now());
   if (!scrape) return;
-  const owned = and(
-    condition,
-    eq(linkScrapes.scrapeStatus, "pending"),
-    eq(linkScrapes.scrapeLease, lease),
-  );
   const contentKey = `${job.key}/${lease}`;
   let phase: ScrapePhase = "load_link";
   try {
@@ -261,17 +159,7 @@ export async function processScrape(
     }
     phase = "provider_quota";
     if (!(await capacity.reserve(lease))) {
-      await withD1Errors(
-        db
-          .update(linkScrapes)
-          .set({
-            scrapeLease: null,
-            scrapeLeaseUntil: null,
-            scrapeRetryAt: now() + 60,
-          })
-          .where(owned)
-          .run(),
-      );
+      await scrapes.defer(job, lease, now() + 60);
       return;
     }
     phase = "provider_request";
@@ -296,47 +184,23 @@ export async function processScrape(
       }
     }
     phase = "content_storage";
-    await withD1Errors(
-      db
-        .insert(scrapeCleanup)
-        .values({ key: contentKey, notBefore: now() + CLEANUP_DELAY_SECONDS })
-        .run(),
-    );
+    await scrapes.addCleanup(contentKey, now() + CLEANUP_DELAY_SECONDS);
     await pageContent(env.SCRAPE_CONTENT).save(contentKey, content.markdown);
     phase = "persistence";
-    await withD1Errors(
-      db.batch([
-        db
-          .update(linkScrapes)
-          .set({
-            scrapeStatus: "complete",
-            scrapeContentKey: contentKey,
-            scrapedAt: new Date(),
-            scrapeLease: null,
-            scrapeLeaseUntil: null,
-            scrapeRetryAt: null,
-            scrapeError: null,
-          })
-          .where(owned),
-        savedLinks.detailsStatement(
-          job.linkId,
-          job.userId,
-          {
-            title: content.title?.trim() || metadata.title,
-            description: content.description?.trim() || metadata.description,
-            image,
-          },
-          scrapes.completed(job.linkId, contentKey),
-        ),
-        db
-          .delete(scrapeCleanup)
-          .where(
-            and(
-              eq(scrapeCleanup.key, contentKey),
-              sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.scrapeContentKey} = ${contentKey})`,
-            ),
-          ),
-      ]),
+    await scrapes.complete(
+      job,
+      lease,
+      contentKey,
+      savedLinks.detailsStatement(
+        job.linkId,
+        job.userId,
+        {
+          title: content.title?.trim() || metadata.title,
+          description: content.description?.trim() || metadata.description,
+          image,
+        },
+        scrapes.completed(job.linkId, contentKey),
+      ),
     );
     phase = "enrichment_dispatch";
     await dispatchEnrichment(env, {
@@ -356,21 +220,12 @@ export async function processScrape(
       ? `${failure.reason}:${failure.status}`
       : failure.reason;
     const retryAt = retryable ? now() + delay : null;
-    const updated = await withD1Errors(
-      db
-        .update(linkScrapes)
-        .set({
-          scrapeLease: null,
-          scrapeLeaseUntil: null,
-          scrapeStatus: retryable ? "pending" : "failed",
-          scrapeAttempts: attempts,
-          scrapeRetryAt: retryAt,
-          scrapeError: code,
-        })
-        .where(owned)
-        .returning({ linkId: linkScrapes.linkId })
-        .all(),
-    );
+    const updated = await scrapes.fail(job, lease, {
+      status: retryable ? "pending" : "failed",
+      attempts,
+      retryAt,
+      error: code,
+    });
     console.error({
       event: "scrape_processing_failed",
       message: failure.message,
@@ -381,12 +236,12 @@ export async function processScrape(
       statusSource: failure.statusSource,
       httpStatus: failure.status,
       ...retryDetails(retryable, delay, retryAt, attempts, null),
-      nextAction: !updated.length
+      nextAction: !updated
         ? "Task state was not updated because the lease was lost, the task completed, or the task was removed."
         : retryable
           ? "Cron recovery can retry after the recorded time."
           : "Automatic retries stopped; inspect the cause before manually retrying.",
-      stateUpdated: updated.length > 0,
+      stateUpdated: updated,
     });
   }
 }

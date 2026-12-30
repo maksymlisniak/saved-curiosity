@@ -9,12 +9,7 @@ import {
   requireUser,
   type AppEnv,
 } from "./middlewares/auth";
-import {
-  cleanupScrapeObjects,
-  processScrape,
-  recoverPendingScrapes,
-  type ScrapeJob,
-} from "./scraping/service";
+import * as scraping from "./scraping";
 import { processEnrichment, type EnrichmentJob } from "./enrichment/service";
 import { recoverPendingEnrichments } from "./enrichment/dispatch";
 import type { MessageBatch } from "@cloudflare/workers-types";
@@ -50,11 +45,11 @@ export default {
   fetch: app.fetch,
   async scheduled(_event: unknown, env: AppEnv["Bindings"]) {
     try {
-      await scheduledStep("recover_scrapes", () => recoverPendingScrapes(env));
+      await scheduledStep("recover_scrapes", () => scraping.recover(env));
     } finally {
       try {
         await scheduledStep("cleanup_scrape_objects", () =>
-          cleanupScrapeObjects(env),
+          scraping.cleanup(env),
         );
       } finally {
         await scheduledStep("recover_enrichments", () =>
@@ -64,7 +59,7 @@ export default {
     }
   },
   async queue(
-    batch: MessageBatch<ScrapeJob | EnrichmentJob>,
+    batch: MessageBatch<scraping.ScrapeJob | EnrichmentJob>,
     env: AppEnv["Bindings"],
   ) {
     const deadLetter = deadLetterTask(batch.queue);
@@ -79,7 +74,7 @@ export default {
           if (delay) message.retry({ delaySeconds: delay });
           else message.ack();
         } else {
-          await processScrape(message.body as ScrapeJob, env);
+          await scraping.process(message.body as scraping.ScrapeJob, env);
           message.ack();
         }
       } catch (error) {

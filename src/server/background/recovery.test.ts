@@ -234,6 +234,39 @@ describe("background recovery dispatch", () => {
     }
   });
 
+  it("sends the other jobs when one send fails", async () => {
+    const db = testDb.database;
+    await db.batch([
+      db.prepare(
+        "INSERT INTO links(id,user_id,url,title,host) VALUES (1,'u','https://example.com','One','example.com'), (2,'u','https://example.com','Two','example.com')",
+      ),
+      db.prepare(
+        "INSERT INTO link_scrapes(link_id,scrape_status,scrape_key) VALUES (1,'pending','one'),(2,'pending','two')",
+      ),
+      db.prepare(
+        "INSERT INTO link_enrichments(link_id,content_key) VALUES (1,'one'),(2,'two')",
+      ),
+    ]);
+    const sent: string[] = [];
+    const queue = (name: string) => ({
+      send: async (job: { linkId: number }) => {
+        if (job.linkId === 1) throw new Error("offline");
+        sent.push(`${name} ${job.linkId}`);
+      },
+    });
+    const logs = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await recoverPendingScrapes({ DB: db, SCRAPE_QUEUE: queue("scrape") });
+      await recoverPendingEnrichments({
+        DB: db,
+        ENRICH_QUEUE: queue("enrichment"),
+      });
+    } finally {
+      logs.mockRestore();
+    }
+    expect(sent).toEqual(["scrape 2", "enrichment 2"]);
+  });
+
   it("backs off repeated dispatch when a job cannot be claimed", async () => {
     const db = testDb.database;
     await db

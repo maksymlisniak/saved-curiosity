@@ -4,9 +4,10 @@ import { z } from "zod";
 import { createLinksService } from "./service";
 import { InvalidPublicUrlError } from "../public-url";
 import { renderBookmarks } from "./bookmarks";
+import * as scraping from "../scraping";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";
-import { linkScrapes, linkEnrichments, links } from "../db/schema";
+import { linkEnrichments, links } from "../db/schema";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_URL_LENGTH = 2048;
@@ -132,17 +133,7 @@ export function createLinksRoutes() {
       const service = createLinksService(c.env.DB, userId);
       const key = `scrapes/${crypto.randomUUID()}.md`;
       const saved = await service.save(result.data.url, key);
-      try {
-        await c.env.SCRAPE_QUEUE.send({ linkId: saved.id, userId, key });
-      } catch {
-        console.error({
-          event: "scrape_enqueue_failed",
-          message: "Could not enqueue a scrape task.",
-          linkId: saved.id,
-          nextAction: "The task remains in D1; cron can retry delivery.",
-        });
-        return c.json(saved, 201);
-      }
+      await scraping.enqueue(c.env, { linkId: saved.id, userId, key });
       return c.json(saved, 201);
     } catch (error) {
       if (error instanceof InvalidPublicUrlError) {
@@ -162,51 +153,13 @@ export function createLinksRoutes() {
     const stage = c.req.param("stage");
     if (!parsed.success || (stage !== "scrape" && stage !== "enrichment"))
       return c.json({ error: "Invalid retry request" }, 400);
-    const db = getDb(c.env.DB);
     const userId = c.get("userId");
     if (stage === "scrape") {
-      const [job] = await withD1Errors(
-        db
-          .update(linkScrapes)
-          .set({
-            scrapeStatus: "pending",
-            scrapeAttempts: 0,
-            scrapeRetryAt: null,
-            scrapeLease: null,
-            scrapeLeaseUntil: null,
-            scrapeError: null,
-            recoveryNextAt: null,
-            recoveryAttempts: 0,
-          })
-          .where(
-            and(
-              eq(linkScrapes.linkId, parsed.data),
-              eq(linkScrapes.scrapeStatus, "failed"),
-              sql`${linkScrapes.scrapeKey} IS NOT NULL`,
-              sql`exists (select 1 from ${links} where ${links.id} = ${linkScrapes.linkId} and ${links.userId} = ${userId})`,
-            ),
-          )
-          .returning({ key: linkScrapes.scrapeKey })
-          .all(),
-      );
-      if (!job?.key) return c.json({ error: "Failed task not found" }, 404);
-      try {
-        await c.env.SCRAPE_QUEUE.send({
-          linkId: parsed.data,
-          userId,
-          key: job.key,
-        });
-      } catch {
-        console.error({
-          event: "scrape_enqueue_failed",
-          message: "Could not enqueue a manually retried scrape task.",
-          linkId: parsed.data,
-          nextAction: "The task remains in D1; cron can retry delivery.",
-        });
-      }
+      if (!(await scraping.retry(c.env, userId, parsed.data)))
+        return c.json({ error: "Failed task not found" }, 404);
     } else {
       const [job] = await withD1Errors(
-        db
+        getDb(c.env.DB)
           .update(linkEnrichments)
           .set({
             status: "pending",
