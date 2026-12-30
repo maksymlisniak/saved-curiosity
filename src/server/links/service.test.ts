@@ -145,6 +145,16 @@ describe("links service", () => {
     expect((await bob.list(1, 20)).items).toHaveLength(0);
     expect(await bob.delete(saved.id)).toBe(false);
   });
+
+  it("finds only links that match every search word", async () => {
+    const service = createLinksService(testDb.database, "alice");
+    const both = await service.save("https://example.com/red/bicycle");
+    await service.save("https://example.com/red/car");
+    const ids = async (search: string) =>
+      (await service.list(1, 20, search)).items.map((link) => link.id);
+    expect(await ids("red")).toHaveLength(2);
+    expect(await ids("Bicy, red")).toEqual([both.id]);
+  });
 });
 
 describe("scrape and enrichment status", () => {

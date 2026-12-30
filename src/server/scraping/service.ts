@@ -7,10 +7,12 @@ import { classifyScrapeError, ScrapeError, type ScrapePhase } from "./errors";
 import type { EnrichmentJob } from "../enrichment/service";
 import { dispatchEnrichment } from "../enrichment/dispatch";
 import { LimitConfigError, pageCapacity } from "../limits";
+import { linksRepository } from "../links/repository";
 import { createProviders, type PageContent } from "../providers";
 import { retryDelay } from "../retry";
 import { errorType, retryDetails } from "../log";
 import { fetchLinkMetadata, LinkFetchError } from "./metadata";
+import { scrapingRepository } from "./repository";
 import { InvalidPublicUrlError } from "../public-url";
 import { recoverExhausted } from "../background/recover-exhausted";
 
@@ -172,6 +174,8 @@ export async function processScrape(
   },
 ) {
   const db = getDb(env.DB);
+  const savedLinks = linksRepository(env.DB);
+  const scrapes = scrapingRepository(env.DB);
   const condition = and(
     eq(linkScrapes.linkId, job.linkId),
     eq(linkScrapes.scrapeKey, job.key),
@@ -213,13 +217,7 @@ export async function processScrape(
   const contentKey = `${job.key}/${lease}`;
   let phase: ScrapePhase = "load_link";
   try {
-    const link = await withD1Errors(
-      db
-        .select()
-        .from(links)
-        .where(and(eq(links.id, job.linkId), eq(links.userId, job.userId)))
-        .get(),
-    );
+    const link = await savedLinks.find(job.linkId, job.userId);
     if (!link) return;
     phase = "metadata_fetch";
     let page: Awaited<ReturnType<typeof fetchLinkMetadata>>;
@@ -237,31 +235,18 @@ export async function processScrape(
         );
       throw error;
     }
-    const updatedMetadata = await withD1Errors(
-      db
-        .update(links)
-        .set({
-          title: page.title || link.title,
-          description: page.description || link.description,
-          image: page.image || link.image,
-        })
-        .where(
-          and(
-            eq(links.id, job.linkId),
-            eq(links.userId, job.userId),
-            sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.linkId} = ${links.id} and ${linkScrapes.scrapeStatus} = 'pending' and ${linkScrapes.scrapeLease} = ${lease})`,
-          ),
-        )
-        .returning({ id: links.id })
-        .all(),
-    );
-    if (!updatedMetadata.length) return;
-    const metadataLink = {
-      ...link,
+    const metadata = {
       title: page.title || link.title,
       description: page.description || link.description,
       image: page.image || link.image,
     };
+    const stillOwned = await savedLinks.updateDetails(
+      job.linkId,
+      job.userId,
+      metadata,
+      scrapes.holdsLease(job.linkId, lease),
+    );
+    if (!stillOwned) return;
 
     phase = "configuration";
     const { pages } = createProviders(env);
@@ -296,7 +281,7 @@ export async function processScrape(
     } finally {
       await capacity.release(lease);
     }
-    let image = metadataLink.image;
+    let image = metadata.image;
     if (content.image) {
       try {
         const candidate = new URL(content.image, page.finalUrl);
@@ -318,7 +303,6 @@ export async function processScrape(
         .run(),
     );
     await pageContent(env.SCRAPE_CONTENT).save(contentKey, content.markdown);
-    const completed = sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.linkId} = ${links.id} and ${linkScrapes.scrapeContentKey} = ${contentKey})`;
     phase = "persistence";
     await withD1Errors(
       db.batch([
@@ -334,21 +318,16 @@ export async function processScrape(
             scrapeError: null,
           })
           .where(owned),
-        db
-          .update(links)
-          .set({
-            title: content.title?.trim() || metadataLink.title,
-            description:
-              content.description?.trim() || metadataLink.description,
+        savedLinks.detailsStatement(
+          job.linkId,
+          job.userId,
+          {
+            title: content.title?.trim() || metadata.title,
+            description: content.description?.trim() || metadata.description,
             image,
-          })
-          .where(
-            and(
-              eq(links.id, job.linkId),
-              eq(links.userId, job.userId),
-              completed,
-            ),
-          ),
+          },
+          scrapes.completed(job.linkId, contentKey),
+        ),
         db
           .delete(scrapeCleanup)
           .where(
