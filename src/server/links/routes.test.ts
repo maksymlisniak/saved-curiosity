@@ -386,6 +386,44 @@ describe("links endpoints", () => {
     expect(remaining.items.map((item) => item.id)).toEqual([secondLink.id]);
   });
 
+  it("lists the largest page with the tags of each link", async () => {
+    const db = getDb(testDb.database);
+    // One statement per link, because D1 allows 100 bound values in each.
+    await db.batch([
+      db.insert(tags).values({
+        id: 1,
+        userId: "user_test",
+        name: "Late",
+        normalized: "late",
+      }),
+      ...Array.from({ length: 101 }, (_, index) =>
+        db.insert(links).values({
+          id: index + 1,
+          userId: "user_test",
+          url: `https://example.com/${index + 1}`,
+          title: "Page",
+          host: "example.com",
+          createdAt: new Date((index + 1) * 1000),
+        }),
+      ),
+      db.insert(linkTags).values({ linkId: 2, tagId: 1 }),
+      db.insert(linkTags).values({ linkId: 101, tagId: 1 }),
+    ]);
+
+    const response = await request("/api/links?limit=100");
+
+    expect(response.status).toBe(200);
+    const list = (await response.json()) as {
+      items: { id: number; tags: string[] }[];
+      hasMore: boolean;
+    };
+    expect(list.items).toHaveLength(100);
+    expect(list.hasMore).toBe(true);
+    expect(
+      list.items.filter((item) => item.tags.length).map((item) => item.id),
+    ).toEqual([101, 2]);
+  });
+
   it("rejects malformed inputs", async () => {
     expect((await addLink("ftp://example.com/")).status).toBe(400);
     const privateAddress = await addLink("http://127.0.0.1/");
