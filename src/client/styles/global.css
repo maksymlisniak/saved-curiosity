@@ -523,11 +523,16 @@ body {
   font-size: 16px;
   font-weight: 650;
 }
-.info-content p {
+.info-content p,
+.info-content li {
   margin-top: 10px;
   font-size: 14px;
   line-height: 1.75;
   color: color-mix(in srgb, var(--color-base-content) 80%, transparent);
+}
+.info-content ul {
+  padding-left: 20px;
+  list-style: disc;
 }
 @media (max-width: 480px) {
   .library-add-floating {
