@@ -27,11 +27,15 @@ const outsideFolder = restrict(
 );
 const linksInternals = restrict(
   `(^|/)links(/(?!repository${EXTENSION}$)|$)`,
-  "Jobs may import only links/repository.ts from links/. See ADR 0002.",
+  "Only links/repository.ts may be imported from links/ here. See ADR 0002.",
 );
 const providerInternals = restrict(
   `(^|/)providers/(?!(index${EXTENSION})?$)`,
   "Import providers/index.ts. Its other files are private. See ADR 0002.",
+);
+const entryPoint = restrict(
+  `(^|/)\\.\\.(/(index|server|server/index)${EXTENSION})?/?$`,
+  "Nothing may import the Worker entry point. See ADR 0002.",
 );
 const databaseAccess = [
   restrict(
@@ -113,19 +117,19 @@ const serverFiles = (files, imports, owner) => ({
   rules: {
     "@typescript-eslint/no-restricted-imports": [
       "error",
-      { patterns: imports },
+      { patterns: [entryPoint, ...imports] },
     ],
     "no-restricted-syntax": ["error", ...querySyntax(owner)],
   },
 });
 
 const enrichmentImports = [
-  ...["scraping", "admin", "background"].map(noImport),
+  ...["scraping", "admin", "background", "middlewares"].map(noImport),
   linksInternals,
   providerInternals,
 ];
 const scrapingImports = [
-  ...["admin", "background"].map(noImport),
+  ...["admin", "background", "middlewares"].map(noImport),
   linksInternals,
   providerInternals,
 ];
@@ -136,6 +140,8 @@ const backgroundImports = [
   "admin",
   "limits",
   "providers",
+  "content",
+  "middlewares",
 ].map(noImport);
 
 const moduleBoundaries = [
@@ -151,6 +157,20 @@ const moduleBoundaries = [
     },
   },
   serverFiles(["**"], [providerInternals, ...databaseAccess]),
+  serverFiles(
+    ["links/**"],
+    [noImport("admin"), providerInternals, ...databaseAccess],
+  ),
+  // The bindings need the job types, but no code of the jobs.
+  serverFiles(
+    ["middlewares/**"],
+    [
+      ...["admin", "scraping", "enrichment"].map(noImport),
+      linksInternals,
+      providerInternals,
+      ...databaseAccess,
+    ],
+  ),
   serverFiles(["providers/**"], [outsideFolder, ...databaseAccess]),
   serverFiles(
     ["limits/**"],
@@ -176,9 +196,16 @@ const moduleBoundaries = [
   serverFiles(
     ["links/repository.ts"],
     [
-      ...["scraping", "enrichment", "limits", "providers", "content"].map(
-        noImport,
-      ),
+      ...[
+        "scraping",
+        "enrichment",
+        "limits",
+        "providers",
+        "content",
+        "background",
+        "admin",
+        "middlewares",
+      ].map(noImport),
       restrict(
         "^\\.(/|$)|(^|/)links(/|$)",
         "links/repository.ts may not import the other files of links/. See ADR 0002.",

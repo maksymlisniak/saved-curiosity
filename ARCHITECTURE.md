@@ -59,7 +59,7 @@ Each module in `src/server/` has one responsibility, and only the owner of a tab
 | [`scraping/`](./src/server/scraping/) | Page preparation: `link_scrapes`, `scrape_cleanup`, and the recovery and retry of its jobs. |
 | [`enrichment/`](./src/server/enrichment/) | `link_enrichments`, `tags`, `link_tags`, the prompt and result rules, and the recovery and retry of its jobs. |
 | [`background/`](./src/server/background/) | `dead_letter_receipts`, including the review mark, and job fingerprints. |
-| [`admin/`](./src/server/admin/) | The dashboard. It reads every table and writes none. |
+| [`admin/`](./src/server/admin/) | The dashboard. It reads every table; its only write marks a receipt as reviewed, through `background/`. |
 | [`log.ts`](./src/server/log.ts), [`retry.ts`](./src/server/retry.ts), [`public-url.ts`](./src/server/public-url.ts), [`db/`](./src/server/db/) | Safe logging, retry timing, the public URL check, and the schema and database access. |
 
 A file may import from a level below it, never from one above:

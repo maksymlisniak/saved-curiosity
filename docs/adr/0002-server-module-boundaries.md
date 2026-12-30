@@ -20,4 +20,4 @@
 
 **Enforcement.** `bun run lint` checks imports, table writes and query style; the rules are in `eslint.config.js`. Type-only imports and tests are exempt. A new table needs an owner in that file, and a new path alias needs a check of the import patterns.
 
-A clean lint run is not proof. Lint compares names: it does not see a table under another name, a query kept in a variable, SQL text (including `exec`), or a missing `withD1Errors`. It checks the imports listed in its configuration, not the whole import direction. Review still has to check these.
+A clean lint run is not proof. Lint compares names: it does not see a table under another name, a query kept in a variable, SQL text (including `exec`), or a missing `withD1Errors`. It checks the import direction between modules, but not direct calls to Workers AI, Firecrawl, R2 or a queue from the wrong module, nor an import of another module's repository instead of its entry point. Review still has to check these.

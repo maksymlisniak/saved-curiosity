@@ -70,7 +70,7 @@ Logs intentionally exclude raw exception messages and stack traces, URLs, creden
 
 ## Admin dashboard
 
-The read-only `/admin` page shows aggregate AI queue status and daily usage. Set a strong random `ADMIN_PASSWORD` (at least 16 characters) as a Worker secret using `bunx wrangler secret put ADMIN_PASSWORD` for development or `bunx wrangler secret put ADMIN_PASSWORD --env production` for production. Sign in with username `admin` and that password. Access is disabled if the secret or admin login rate limiter is missing. Use HTTPS for deployed access. Rotating the secret invalidates the old password; browser Basic Authentication credentials can remain cached until the browser is closed.
+The `/admin` page shows aggregate AI queue status and daily usage. Its only write marks a dead-letter receipt as reviewed. Set a strong random `ADMIN_PASSWORD` (at least 16 characters) as a Worker secret using `bunx wrangler secret put ADMIN_PASSWORD` for development or `bunx wrangler secret put ADMIN_PASSWORD --env production` for production. Sign in with username `admin` and that password. Access is disabled if the secret or admin login rate limiter is missing. Use HTTPS for deployed access. Rotating the secret invalidates the old password; browser Basic Authentication credentials can remain cached until the browser is closed.
 
 Each user may reserve up to 15 AI attempts per UTC day; the application-wide limit still applies. Tasks remain pending when either limit is reached. The migration adds per-user counts and database triggers that keep the existing aggregate counter in sync. Existing aggregate usage is preserved, but per-user counts start at zero when the migration is applied. Apply the migration before deploying the Worker.
 
