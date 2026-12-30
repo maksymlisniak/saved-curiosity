@@ -97,4 +97,6 @@ bun run dryrun:prod      # build and check the production Worker
 bun run deploy:prod      # build and deploy to production
 ```
 
+The production client build and Worker must use keys from the same Clerk production instance: `PUBLIC_CLERK_PUBLISHABLE_KEY` in the Workers Builds variables, `CLERK_PUBLISHABLE_KEY` in `wrangler.jsonc`, and the `CLERK_SECRET_KEY` Worker secret. `CLERK_AUTHORIZED_ORIGIN` is the only site origin whose sessions the API accepts.
+
 Before deploying, create the R2 bucket and queues specified in `wrangler.jsonc`, configure the required Clerk and Firecrawl keys, and apply pending D1 migrations. Production logs are in Cloudflare Workers Observability; live logs: `bunx wrangler tail --env production`.

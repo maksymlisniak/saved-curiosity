@@ -123,7 +123,8 @@
         "ENVIRONMENT": "production",
         "FIRECRAWL_MAX_CONCURRENCY": "2",
         "FIRECRAWL_REQUESTS_PER_MINUTE": "10",
-        "CLERK_PUBLISHABLE_KEY": "pk_test_c2F2aW5nLXNhd2ZseS01NjExLmNsZXJrLmFjY291bnRzLmRldiQ",
+        "CLERK_AUTHORIZED_ORIGIN": "https://saved-curiosity.maxlisniak.com",
+        "CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuc2F2ZWQtY3VyaW9zaXR5Lm1heGxpc25pYWsuY29tJA",
       },
 
       "d1_databases": [

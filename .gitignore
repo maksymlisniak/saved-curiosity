@@ -32,3 +32,4 @@ docs/*
 .agent
 .agents
 .scratch
+private/
