@@ -42,7 +42,7 @@ An arrow from a queue or cron to the Worker means another invocation of **the sa
 | Cloudflare Queues | Delivers background page preparation and AI jobs. | [`wrangler.jsonc`](./wrangler.jsonc) |
 | R2 | Stores the Markdown content fetched from pages. | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts) |
 | Firecrawl | Fetches and converts external page content to Markdown. | [`src/server/scraping/firecrawl.ts`](./src/server/scraping/firecrawl.ts) |
-| Workers AI | Generates summaries, key points, and tags from page text. | [`src/server/enrichment/generate.ts`](./src/server/enrichment/generate.ts) |
+| Workers AI | Generates summaries, key points, and tags from page text. | [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 
 **Environment distinction:** production has separate D1, R2, and queues. A Cloudflare `production` environment does not by itself mean Clerk uses a Production instance: the current configuration contains a Clerk Development publishable key. Secrets and actual service settings must be checked separately.
 
@@ -117,7 +117,7 @@ Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`sr
 
 An attempt is counted when reserved, before the AI call, even if the call subsequently fails. A per-user quota does not provide fair scheduling between users or guarantee waiting times.
 
-Code: [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/dispatch.ts`](./src/server/enrichment/dispatch.ts), [`src/server/enrichment/generate.ts`](./src/server/enrichment/generate.ts).
+Code: [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/dispatch.ts`](./src/server/enrichment/dispatch.ts), [`src/server/enrichment/generate.ts`](./src/server/enrichment/generate.ts) (prompt and result rules), [`src/server/providers/`](./src/server/providers/) (the Workers AI call).
 
 ### Step 4: Display, search, and deletion
 
@@ -202,7 +202,7 @@ The working directory, GitHub `main`, and deployed Worker can contain different 
 | Which HTTP routes and background handlers exist? | [`src/server/index.ts`](./src/server/index.ts) |
 | How is a link saved or deleted? | [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts) |
 | Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts) |
-| Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts) |
+| Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts), [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 | Where are job states, timers, and fields defined? | [`src/server/db/schema.ts`](./src/server/db/schema.ts), [`src/server/retry.ts`](./src/server/retry.ts) |
 | What happens to lost or problematic jobs? | [`src/server/background/`](./src/server/background/), [`src/server/admin/issues.ts`](./src/server/admin/issues.ts) |
 | Which resources and limits are configured? | [`wrangler.jsonc`](./wrangler.jsonc), [README: Application limits](./README.md#application-limits) |

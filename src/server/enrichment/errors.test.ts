@@ -1,30 +1,72 @@
 import { describe, expect, it } from "bun:test";
-import { AiTimeoutError, classifyEnrichmentError } from "./errors";
+import { ZodError } from "zod";
+import { TextError } from "../providers";
+import {
+  classifyEnrichmentError,
+  ContentMissingError,
+  ContentTooLargeError,
+} from "./errors";
 
-describe("Workers AI failure classification", () => {
-  it("distinguishes quota, capacity and configuration errors", () => {
-    expect(classifyEnrichmentError(new AiTimeoutError(), "ai")).toMatchObject({
-      reason: "timeout",
-      kind: "temporary",
+describe("enrichment failure classification", () => {
+  it("keeps the reason, retry and message of the text provider", () => {
+    const error = new TextError("provider_quota", "next_day", { code: "3036" });
+    expect(classifyEnrichmentError(error, "ai")).toEqual({
+      reason: "provider_quota",
+      retry: "next_day",
+      code: "3036",
+      message: "The AI provider daily quota was reached.",
+    });
+  });
+
+  it("distinguishes enrichment's own failures", () => {
+    expect(
+      classifyEnrichmentError(new Error("missing"), "configuration"),
+    ).toEqual({
+      reason: "configuration_error",
+      retry: "never",
+      message: "The AI binding is missing.",
     });
     expect(
-      classifyEnrichmentError(new Error("3036: daily limit"), "ai"),
-    ).toMatchObject({ kind: "daily_quota", code: "3036" });
+      classifyEnrichmentError(new ContentTooLargeError(), "content"),
+    ).toEqual({
+      reason: "content_too_large",
+      retry: "never",
+      message: "The saved page content exceeds the processing size limit.",
+    });
     expect(
-      classifyEnrichmentError(new Error("3040: capacity"), "ai"),
-    ).toMatchObject({ kind: "temporary", code: "3040" });
-    expect(
-      classifyEnrichmentError(new Error("3042: invalid model"), "ai"),
-    ).toMatchObject({ kind: "permanent", code: "3042" });
-    expect(
-      classifyEnrichmentError(new Error("missing"), "configuration").kind,
-    ).toBe("permanent");
-    expect(
-      classifyEnrichmentError(new SyntaxError("provider parsing issue"), "ai"),
-    ).toMatchObject({ reason: "processing_error" });
-    expect(classifyEnrichmentError(new Error("unknown secret"), "ai")).toEqual({
-      kind: "temporary",
+      classifyEnrichmentError(new ContentMissingError(), "content"),
+    ).toEqual({
       reason: "processing_error",
+      retry: "later",
+      message: "The saved page content was not found in storage.",
     });
+  });
+
+  it("names only known fields of an answer that breaks the schema", () => {
+    const invalid = (field: string) =>
+      new ZodError([
+        { code: "custom", path: [field], message: "secret", input: "secret" },
+      ]);
+    expect(classifyEnrichmentError(invalid("summary"), "ai")).toEqual({
+      reason: "invalid_response",
+      retry: "later",
+      message: "The AI response did not match the expected structure.",
+      validation: { field: "summary", code: "custom" },
+    });
+    expect(classifyEnrichmentError(invalid("secret"), "ai").validation).toEqual(
+      { code: "custom" },
+    );
+  });
+
+  it("names the phase of an unknown failure without its text", () => {
+    for (const [phase, message] of [
+      ["content", "Reading the saved page content failed."],
+      ["quota", "Reserving an AI attempt in the database failed."],
+      ["ai", "Processing the AI request or its response failed."],
+      ["persistence", "Saving the AI result failed."],
+    ] as const)
+      expect(
+        classifyEnrichmentError(new Error("unknown secret"), phase),
+      ).toEqual({ reason: "processing_error", retry: "later", message });
   });
 });

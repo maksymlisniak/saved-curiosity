@@ -2,19 +2,16 @@ import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { getDb, withD1Errors } from "../db/db";
 import { linkEnrichments, links } from "../db/schema";
-import {
-  generateEnrichment,
-  InvalidModelJsonError,
-  ENRICHMENT_MODEL,
-} from "./generate";
-import { ZodError } from "zod";
+import { generateEnrichment, ENRICHMENT_MODEL } from "./generate";
 import { errorType, retryDetails } from "../log";
 import {
-  AiTimeoutError,
+  ContentMissingError,
   ContentTooLargeError,
   classifyEnrichmentError,
+  type EnrichmentPhase,
 } from "./errors";
 import { aiBudget } from "../limits";
+import { createProviders, TextError, type ProviderEnv } from "../providers";
 import { nextUtcDay, retryDelay } from "../retry";
 
 export type EnrichmentJob = {
@@ -26,7 +23,7 @@ export type EnrichmentJob = {
 type Env = {
   DB: D1Database;
   SCRAPE_CONTENT: R2Bucket;
-  AI?: { run(model: string, input: unknown): Promise<unknown> };
+  AI?: ProviderEnv["AI"];
   AI_DAILY_REQUEST_LIMIT?: string;
 };
 const now = () => Math.floor(Date.now() / 1000);
@@ -73,16 +70,13 @@ export async function processEnrichment(
   );
   if (!claimed) return null;
   const owned = and(condition, eq(linkEnrichments.lease, lease));
-  let phase = "configuration";
-  let contentMissing = false;
+  const { text } = createProviders(env);
+  let phase: EnrichmentPhase = "configuration";
   try {
-    if (!env.AI) throw new Error("AI binding unavailable");
+    if (!text.configured) throw new Error("AI binding unavailable");
     phase = "content";
     const object = await env.SCRAPE_CONTENT.get(job.contentKey);
-    if (!object) {
-      contentMissing = true;
-      throw new Error("Scraped content unavailable");
-    }
+    if (!object) throw new ContentMissingError();
     if (object.size > MAX_STORED_CONTENT_BYTES)
       throw new ContentTooLargeError();
     const markdown = await object.text();
@@ -120,16 +114,7 @@ export async function processEnrichment(
       return null;
     }
     phase = "ai";
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const result = await Promise.race([
-      generateEnrichment(markdown, [], env.AI),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new AiTimeoutError("AI timeout")),
-          240000,
-        );
-      }),
-    ]).finally(() => clearTimeout(timer));
+    const result = await generateEnrichment(markdown, [], text);
     phase = "persistence";
     const isOwned =
       "EXISTS (SELECT 1 FROM link_enrichments WHERE link_id = ? AND content_key = ? AND status = 'pending' AND lease = ? AND lease_until >= unixepoch())";
@@ -166,8 +151,8 @@ export async function processEnrichment(
   } catch (error) {
     const failure = classifyEnrichmentError(error, phase);
     const attempts = claimed.attempts + 1;
-    const quota = failure.kind === "daily_quota";
-    const retryable = quota || failure.kind === "temporary";
+    const quota = failure.retry === "next_day";
+    const retryable = failure.retry !== "never";
     const delay = quota
       ? Math.max(1, nextUtcDay() - now())
       : retryDelay(claimed.attempts);
@@ -190,55 +175,22 @@ export async function processEnrichment(
         .returning({ linkId: linkEnrichments.linkId })
         .all(),
     );
-    const description =
-      failure.reason === "invalid_json"
-        ? "The AI response could not be parsed as JSON."
-        : failure.reason === "content_too_large"
-          ? "The saved page content exceeds the processing size limit."
-          : failure.reason === "invalid_response"
-            ? "The AI response did not match the expected structure."
-            : failure.reason === "timeout"
-              ? "The AI request exceeded the 240-second processing timeout."
-              : failure.reason === "provider_quota"
-                ? "The AI provider daily quota was reached."
-                : failure.reason === "provider_error"
-                  ? "The AI provider returned an error."
-                  : failure.reason === "configuration_error"
-                    ? "The AI binding is missing."
-                    : contentMissing
-                      ? "The saved page content was not found in storage."
-                      : phase === "content"
-                        ? "Reading the saved page content failed."
-                        : phase === "quota"
-                          ? "Reserving an AI attempt in the database failed."
-                          : phase === "persistence"
-                            ? "Saving the AI result failed."
-                            : "AI processing failed for an unclassified reason.";
-    const issue = error instanceof ZodError ? error.issues[0] : undefined;
-    const field =
-      issue &&
-      typeof issue.path[0] === "string" &&
-      ["response", "summary", "keyPoints", "tags"].includes(issue.path[0])
-        ? issue.path[0]
-        : undefined;
+    const source = phase === "ai" ? text.describe(ENRICHMENT_MODEL) : undefined;
     console.error({
       event: "ai_enrichment_failed",
-      message: description,
+      message: failure.message,
       linkId: job.linkId,
       phase,
       category: failure.reason,
       errorType: errorType(error),
-      provider: phase === "ai" ? "workers_ai" : undefined,
-      model: phase === "ai" ? ENRICHMENT_MODEL : undefined,
+      provider: source?.provider,
+      model: source?.model,
       providerCode: failure.code,
       responseChars:
-        error instanceof InvalidModelJsonError
-          ? error.responseChars
-          : undefined,
-      responseWasFenced:
-        error instanceof InvalidModelJsonError ? error.fenced : undefined,
-      validationField: field,
-      validationCode: issue?.code,
+        error instanceof TextError ? error.responseChars : undefined,
+      responseWasFenced: error instanceof TextError ? error.fenced : undefined,
+      validationField: failure.validation?.field,
+      validationCode: failure.validation?.code,
       incrementsAttemptCount: !quota,
       ...retryDetails(retryable, delay, retryAt, attempts, null),
       nextAction: !updated.length
