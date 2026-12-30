@@ -296,7 +296,7 @@ describe("LinkShelf", () => {
     await user.click(ui.getByRole("button", { name: "Save a new link" }));
     const dialog = ui.getByRole("dialog", { name: "Save a new link" });
     await user.type(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
       "https://example.com/new",
     );
     await user.click(
@@ -437,10 +437,10 @@ describe("LinkShelf", () => {
     await user.click(ui.getByRole("button", { name: "Save a new link" }));
     const dialog = ui.getByRole("dialog", { name: "Save a new link" });
     expect(dom.document.activeElement).toBe(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
     );
     await user.type(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
       "https://example.com/new",
     );
     await user.click(
@@ -467,7 +467,7 @@ describe("LinkShelf", () => {
     await user.click(ui.getByRole("button", { name: "Save a new link" }));
     const dialog = ui.getByRole("dialog", { name: "Save a new link" });
     await user.type(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
       "https://example.com/new",
     );
     await user.click(
@@ -534,5 +534,27 @@ describe("LinkShelf", () => {
     await user.click(ui.getByRole("button", { name: "Cancel" }));
     dom.fireEvent.keyDown(dom.document.body, shortcut);
     expect(dom.document.activeElement === search).toBe(true);
+  });
+
+  it("shows which page will be deleted, with its image or the fallback", async () => {
+    links = [{ ...card(1), image: "https://example.com/1.webp" }, card(2)];
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    await user.click(await ui.findByRole("button", { name: "Delete Link 1" }));
+    const dialog = ui.getByRole("dialog", { name: "Delete link?" });
+    expect(dom.within(dialog).getByText("Link 1")).toBeTruthy();
+    expect(dom.within(dialog).getByText("example.com")).toBeTruthy();
+    const image = dialog.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe("https://example.com/1.webp");
+    dom.fireEvent.error(image);
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(dialog.querySelector(".link-preview svg")).toBeTruthy();
+
+    await user.click(
+      dom.within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    await user.click(ui.getByRole("button", { name: "Delete Link 2" }));
+    expect(dom.within(dialog).getByText("Link 2")).toBeTruthy();
+    expect(dialog.querySelector("img")).toBeNull();
   });
 });

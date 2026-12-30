@@ -262,6 +262,63 @@ body {
   justify-content: center;
   overflow: hidden;
 }
+/* Full width at the top of the dialog. The color shows until the image loads. */
+.add-link-image {
+  width: calc(100% + 48px);
+  max-width: none;
+  height: auto;
+  aspect-ratio: 1040 / 341;
+  margin: -24px -24px 20px;
+  object-fit: cover;
+  background: #025147;
+}
+/* A phone keyboard covers the lower half of the page, so the field and buttons stay near the top. */
+@media (max-width: 640px) {
+  .add-link-dialog {
+    align-items: start;
+  }
+  .add-link-dialog .modal-box {
+    margin-top: 12px;
+  }
+  .add-link-image {
+    height: 76px;
+    aspect-ratio: auto;
+    margin-bottom: 16px;
+  }
+}
+@media (max-height: 480px) {
+  .add-link-image {
+    display: none;
+  }
+}
+.delete-link-page {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+  font-size: 13px;
+  color: color-mix(in srgb, var(--color-base-content) 74%, transparent);
+}
+.delete-link-page .link-preview {
+  width: 144px;
+  border-radius: 6px;
+}
+.delete-link-page > div {
+  min-width: 0;
+}
+.delete-link-title {
+  margin-bottom: 3px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--color-base-content);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .delete-link-page .link-preview {
+    width: 112px;
+  }
+}
 .link-card-body {
   display: flex;
   flex: 1;

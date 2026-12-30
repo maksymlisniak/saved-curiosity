@@ -3,6 +3,7 @@ import { useLinkShelf } from "./useLinkShelf";
 import { Plus } from "lucide-react";
 import EmptyShelf from "./EmptyShelf";
 import LibrarySearch from "./LibrarySearch";
+import LinkPreview from "./LinkPreview";
 
 import LinkCarousel, { type LinkCard } from "./LinkCarousel";
 
@@ -176,19 +177,28 @@ const LinkShelf = ({
       </section>
       <dialog
         ref={addDialog}
-        className="modal"
+        className="modal add-link-dialog"
         aria-labelledby="add-link-title"
         onCancel={(event) => {
           if (busy) event.preventDefault();
         }}
       >
         <div className="modal-box">
+          <img
+            className="add-link-image"
+            src="/illustrations/shelf.webp"
+            width={1040}
+            height={341}
+            alt=""
+            decoding="async"
+            fetchPriority="low"
+          />
           <h2 id="add-link-title" className="text-xl font-bold">
             Save a new link
           </h2>
           <form onSubmit={add}>
             <label className="form-control block mt-4" htmlFor="link-url">
-              Link URL
+              Link
             </label>
             <input
               ref={urlInput}
@@ -225,6 +235,7 @@ const LinkShelf = ({
         ref={deleteDialog}
         className="modal"
         aria-labelledby="delete-link-title"
+        aria-describedby="delete-link-page"
         onCancel={(event) => {
           if (busy) event.preventDefault();
         }}
@@ -233,7 +244,18 @@ const LinkShelf = ({
           <h2 id="delete-link-title" className="text-xl font-bold">
             Delete link?
           </h2>
-          <p className="mt-4">Remove “{selected?.title}” from your shelf?</p>
+          <p className="mt-2">It will be removed from your library.</p>
+          <div id="delete-link-page" className="delete-link-page">
+            {selected && (
+              <>
+                <LinkPreview image={selected.image} />
+                <div>
+                  <p className="delete-link-title">{selected.title}</p>
+                  <p>{selected.host}</p>
+                </div>
+              </>
+            )}
+          </div>
           {formError && (
             <p className="text-error mt-3" role="alert">
               {formError}

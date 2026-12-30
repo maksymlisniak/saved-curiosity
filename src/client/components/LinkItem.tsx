@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Link, Share2, Trash2 } from "lucide-react";
+import { Share2, Trash2 } from "lucide-react";
 import LinkInsights from "./LinkInsights";
+import LinkPreview from "./LinkPreview";
 
 type LinkItemProps = {
   title: string;
@@ -39,7 +40,6 @@ const LinkItem = ({
   headingLevel = 2,
 }: LinkItemProps) => {
   const Heading = `h${headingLevel}` as const;
-  const [failedImage, setFailedImage] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState("");
   const date = new Date(createdAt ?? "");
   const validDate = !Number.isNaN(date.getTime());
@@ -87,25 +87,7 @@ const LinkItem = ({
   return (
     <div className="link-grid-item">
       <article className="link-card">
-        <figure className="link-preview">
-          {image && image !== failedImage ? (
-            <img
-              className="h-full w-full object-cover"
-              src={image}
-              alt=""
-              loading={lazy ? "lazy" : "eager"}
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setFailedImage(image)}
-            />
-          ) : (
-            <Link
-              className="h-8 w-8 text-base-content/25"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-          )}
-        </figure>
+        <LinkPreview image={image} lazy={lazy} />
         <div className="link-card-body">
           <p className="text-sm text-base-content/60">{host}</p>
           <Heading className="link-card-title">
