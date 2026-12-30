@@ -186,6 +186,26 @@ describe("Workers AI failure classification", () => {
       expect((await failsWith(error)).code).toBe(code);
   });
 
+  it("clears its timer after an answer", async () => {
+    const handle = { timer: "ai" };
+    const set = spyOn(globalThis, "setTimeout").mockImplementation(
+      (() => handle) as unknown as typeof setTimeout,
+    );
+    const clear = spyOn(globalThis, "clearTimeout").mockImplementation(
+      () => {},
+    );
+    try {
+      expect(await generate(async () => ({ response: { ok: true } }))).toEqual({
+        ok: true,
+      });
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(clear.mock.calls as unknown[][]).toEqual([[handle]]);
+    } finally {
+      clear.mockRestore();
+      set.mockRestore();
+    }
+  });
+
   it("stops waiting after 240 seconds", async () => {
     const timers: { delay?: number; fire: () => void }[] = [];
     const timer = spyOn(globalThis, "setTimeout").mockImplementation(((

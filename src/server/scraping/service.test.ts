@@ -98,6 +98,42 @@ describe("scrape processing", () => {
       expect(stored).toHaveLength(change === "delete" ? 0 : 1);
     });
   }
+  it("sends Firecrawl the address after redirects", async () => {
+    const link = await createLink({
+      userId: "user_a",
+      url: "https://example.com/start",
+      title: "Example",
+      host: "example.com",
+      scrapeStatus: "pending",
+      scrapeKey: "scrapes/test.md",
+    });
+    const sent: unknown[] = [];
+    const fetcher = async (_url: unknown, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)).url);
+      return new Response(null, { status: 503 });
+    };
+    globalThis.fetch = fetcher as unknown as typeof fetch;
+    const redirect = Object.assign(
+      async (input: Parameters<typeof fetch>[0]) =>
+        String(input) === "https://example.com/start"
+          ? new Response(null, {
+              status: 302,
+              headers: { Location: "https://www.example.com/final" },
+            })
+          : new Response(null, { status: 200 }),
+      { preconnect: originalFetch.preconnect },
+    );
+    await processScrapeImplementation(
+      { linkId: link.id, userId: "user_a", key: "scrapes/test.md" },
+      {
+        DB: testDb.database,
+        SCRAPE_CONTENT: {} as R2Bucket,
+        FIRECRAWL_API_KEY: "test",
+        metadataFetch: redirect,
+      },
+    );
+    expect(sent).toEqual(["https://www.example.com/final"]);
+  });
   it("recovers pending jobs from D1 after an enqueue failure", async () => {
     const link = await createLink({
       userId: "user_a",

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { createProviders, PageError } from "./index";
 
 const originalFetch = globalThis.fetch;
@@ -22,10 +22,16 @@ const failure = (respond: Respond) => {
       () => {
         throw new Error("expected a failure");
       },
-      (error: unknown) => {
+      (
+        error: unknown,
+      ): Pick<
+        PageError,
+        "reason" | "retryable" | "status" | "statusSource" | "retryAfterSeconds"
+      > => {
         expect(error).toBeInstanceOf(PageError);
-        const { reason, retryable, status, statusSource } = error as PageError;
-        return { reason, retryable, status, statusSource };
+        const { reason, retryable, status, statusSource, retryAfterSeconds } =
+          error as PageError;
+        return { reason, retryable, status, statusSource, retryAfterSeconds };
       },
     );
 };
@@ -141,5 +147,26 @@ describe("page provider", () => {
       retryable: true,
       ...none,
     });
+  });
+
+  it("stops waiting for Firecrawl after 60 seconds", async () => {
+    const reason = new DOMException("timed out", "TimeoutError");
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation(() =>
+      AbortSignal.abort(reason),
+    );
+    try {
+      const signals: unknown[] = [];
+      expect(
+        await failure(async (_url, init) => {
+          signals.push(init?.signal);
+          init?.signal?.throwIfAborted();
+          return Response.json({ success: true, data: { markdown: "late" } });
+        }),
+      ).toEqual({ reason: "request_failed", retryable: true });
+      expect(timeout.mock.calls).toEqual([[60_000]]);
+      expect(signals).toEqual([timeout.mock.results[0].value]);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });
