@@ -4,7 +4,6 @@ import {
   desc,
   eq,
   getTableColumns,
-  inArray,
   sql,
   type AnyColumn,
   type SQL,
@@ -118,7 +117,11 @@ export function linksRepository(database: D1Database) {
           .from(linkTags)
           .innerJoin(tags, eq(tags.id, linkTags.tagId))
           .where(
-            and(eq(tags.userId, userId), inArray(linkTags.linkId, linkIds)),
+            and(
+              eq(tags.userId, userId),
+              // One value for all IDs, because D1 allows 100 per query.
+              sql`${linkTags.linkId} IN (SELECT value FROM json_each(${JSON.stringify(linkIds)}))`,
+            ),
           )
           .all(),
       );

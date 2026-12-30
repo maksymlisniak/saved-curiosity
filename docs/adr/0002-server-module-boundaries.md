@@ -18,6 +18,11 @@
 
 **Reasons.** A safety condition has one place, where it can be tested. Changing a provider or model does not touch job code. The cost is more files, and statements passed between modules for shared transactions. We chose this over one shared repository because the scrape and enrichment jobs look alike but differ in detail.
 
-**Enforcement.** `bun run lint` checks imports, table writes and query style; the rules are in `eslint.config.js`. Type-only imports and tests are exempt. A new table needs an owner in that file, and a new path alias needs a check of the import patterns.
+**Enforcement.** `bun run lint` checks four rules that are easy to break by accident; they are in `eslint.config.js`. Type-only imports and tests are exempt.
 
-A clean lint run is not proof. Lint compares names: it does not see a table under another name, a query kept in a variable, SQL text (including `exec`), or a missing `withD1Errors`. It checks the import direction between modules, but not direct calls to Workers AI, Firecrawl, R2 or a queue from the wrong module, nor an import of another module's repository instead of its entry point. Review still has to check these.
+1. Only the files that own tables open the database with `getDb`.
+2. Other modules import `providers/` only through its index.
+3. Only the dashboard writes whole SQL queries.
+4. `enrichment/` does not import `scraping/`, and `providers/` imports no other server module.
+
+We keep the lint rules few on purpose. Review checks the rest: who writes a table, the whole import direction, the entry points of `scraping/` and `enrichment/`, direct calls to external services, and `withD1Errors`.
