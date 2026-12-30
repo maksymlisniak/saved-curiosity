@@ -975,6 +975,48 @@ describe("enrichment ownership and limits", () => {
       .where(eq(linkEnrichments.linkId, job.linkId))
       .get();
 
+  it("does not call the AI again for a second delivery during the lease", async () => {
+    const job = await createJob();
+    let time = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => time);
+    const env = {
+      DB: testDb.database,
+      SCRAPE_CONTENT: bucket,
+      AI: {
+        run: mock(async () => {
+          // Only the first call delivers the job again, so a fault cannot recurse.
+          if (env.AI.run.mock.calls.length === 1) {
+            time += 299_000;
+            await processEnrichment(job, env);
+          }
+          return answer();
+        }),
+      },
+    };
+    try {
+      await processEnrichment(job, env);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(env.AI.run).toHaveBeenCalledTimes(1);
+    expect(await getState(job)).toMatchObject({ status: "complete" });
+  });
+
+  it("does not call the AI before the retry time", async () => {
+    const job = await createJob("alice", {
+      retryAt: Math.floor(Date.now() / 1000) + 600,
+    });
+    const before = await getState(job);
+    const run = mock(async () => answer());
+    await processEnrichment(job, {
+      DB: testDb.database,
+      SCRAPE_CONTENT: bucket,
+      AI: { run },
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(await getState(job)).toEqual(before);
+  });
+
   it("does not save a failure after another worker takes the lease", async () => {
     const job = await createJob();
     let replaced: Awaited<ReturnType<typeof getState>>;

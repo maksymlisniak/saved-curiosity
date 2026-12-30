@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { useTestDatabase } from "../../../test/database";
 import { getDb } from "../db/db";
@@ -457,6 +457,22 @@ describe("completing an enrichment job", () => {
       expect(changed).toBe(false);
     });
   }
+
+  it("checks the lease against the database clock, not the worker's", async () => {
+    await addLink(1);
+    await addJob(1, held);
+    const clock = spyOn(Date, "now").mockImplementation(
+      () => (held.leaseUntil! + 1) * 1000,
+    );
+    try {
+      expect(await repository().complete(JOB, "mine", result("Web"))).toBe(
+        true,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    expect(await linkedTags()).toEqual([[1, "alice", "Web"]]);
+  });
 
   it("saves no tags for a job that is no longer pending", async () => {
     await addLink(1);
