@@ -19,6 +19,24 @@
   outline-offset: 3px;
   border-radius: 2px;
 }
+/* Makes the whole row open the page of the one link in it. */
+.landing .link-row {
+  position: relative;
+}
+.landing .link-row a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.landing .link-row a:focus-visible,
+.landing .link-card-title a:focus-visible {
+  outline: none;
+}
+.landing .link-row:has(a:focus-visible) {
+  outline: 2px solid var(--color-base-content);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
 .landing-caption {
   font-size: 13px;
   font-weight: 600;
@@ -199,11 +217,9 @@
   }
   .sample-suggestions button,
   .sample-empty button,
-  .landing .link-insight-open,
   .landing .link-insight-source {
     min-height: 44px;
   }
-  .landing .link-actions .btn,
   .landing .link-insight-dialog-header .btn {
     width: 44px;
     height: 44px;
@@ -212,8 +228,9 @@
   .landing .link-grid {
     display: flex;
     gap: 12px;
-    margin: 0 -20px;
-    padding: 0 20px;
+    /* The vertical padding leaves room for a card's focus ring. */
+    margin: -6px -20px;
+    padding: 6px 20px;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
     scroll-padding: 0 20px;

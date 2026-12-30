@@ -244,6 +244,7 @@ body {
   min-width: 0;
 }
 .link-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--color-base-300);
@@ -277,11 +278,64 @@ body {
   font-size: 13px;
   line-height: 1.5;
 }
+/* The title's link covers the whole card. Its containing block is the card, so the title's line clamp does not cut it. */
+.link-card-title a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.link-card-title a:focus-visible {
+  outline: none;
+}
+.link-card:has(.link-card-title a:focus-visible) {
+  outline: 2px solid var(--color-base-content);
+  outline-offset: 2px;
+}
+/* Only the link's own hover counts, not a hover over the buttons or the summary dialog inside the card. */
+.link-card:has(.link-card-title a:hover) {
+  border-color: color-mix(in srgb, var(--color-base-content) 45%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .link-card {
+    transition: border-color 0.15s;
+  }
+  .link-preview img {
+    transition: scale 0.25s ease-out;
+  }
+  .link-card:has(.link-card-title a:hover) .link-preview img {
+    scale: 1.025;
+  }
+}
+/* The buttons sit above the card's link, with a margin around them where a near miss does nothing. */
 .link-actions {
+  position: relative;
+  z-index: 1;
+  align-self: flex-end;
   display: flex;
-  justify-content: flex-end;
   gap: 3px;
-  margin-top: auto;
+  margin: auto -8px -8px 0;
+  padding: 8px;
+}
+.link-insight-open {
+  position: relative;
+  z-index: 1;
+}
+.link-insight-open::after {
+  content: "";
+  position: absolute;
+  inset: -6px -12px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .link-insight-open {
+    min-height: 44px;
+  }
+  .link-insight-open::after {
+    inset: 0 -12px;
+  }
+  .link-actions .btn {
+    width: 44px;
+    height: 44px;
+  }
 }
 @media (max-width: 640px) {
   .library {
