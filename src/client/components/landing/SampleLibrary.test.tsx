@@ -52,9 +52,7 @@ describe("SampleLibrary", () => {
     const input = ui.getByRole("searchbox");
     await user.type(input, "fridge");
     expect(ui.getAllByRole("link")).toHaveLength(1);
-    expect(ui.getByRole("status").textContent).toBe(
-      "1 of 4 sample pages found.",
-    );
+    expect(ui.getByText("1 of 4 sample pages found.")).toBeTruthy();
     await user.type(input, "zzz");
     expect(ui.queryAllByRole("link")).toHaveLength(0);
     expect(ui.getByText(/None of the sample pages mention/)).toBeTruthy();

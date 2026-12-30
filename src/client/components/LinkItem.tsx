@@ -89,7 +89,7 @@ const LinkItem = ({
       <article className="link-card">
         <LinkPreview image={image} lazy={lazy} />
         <div className="link-card-body">
-          <p className="text-sm text-base-content/60">{host}</p>
+          <p className="text-sm text-muted">{host}</p>
           <Heading className="link-card-title">
             <a
               className="link link-hover"
@@ -104,7 +104,7 @@ const LinkItem = ({
             <p className="link-card-description">{description}</p>
           )}
           {validDate && (
-            <p className="text-xs text-base-content/60">
+            <p className="text-xs text-muted">
               Saved{" "}
               <time dateTime={date.toISOString()} title={formattedDate}>
                 {friendlyDate}
@@ -112,9 +112,7 @@ const LinkItem = ({
             </p>
           )}
           {scrapeStatus === "pending" && (
-            <p className="text-xs text-base-content/60">
-              Preparing page details…
-            </p>
+            <p className="text-xs text-muted">Preparing page details…</p>
           )}
           {scrapeStatus === "failed" && (
             <p className="text-xs text-error">
@@ -133,11 +131,9 @@ const LinkItem = ({
               label={summaryLabel}
             />
           )}
-          {shareMessage && (
-            <p role="status" className="text-sm">
-              {shareMessage}
-            </p>
-          )}
+          <p role="status" className="link-share-message text-sm">
+            {shareMessage}
+          </p>
           <div className="link-actions">
             <button
               type="button"

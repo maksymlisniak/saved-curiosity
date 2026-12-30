@@ -557,4 +557,70 @@ describe("LinkShelf", () => {
     expect(dom.within(dialog).getByText("Link 2")).toBeTruthy();
     expect(dialog.querySelector("img")).toBeNull();
   });
+
+  const hasFocus = (element: Element) => dom.document.activeElement === element;
+
+  it("starts on Cancel, then moves focus to the next card after deleting", async () => {
+    links = [card(1), card(2), card(3)];
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    const remove = async (name: string) => {
+      await user.click(
+        await ui.findByRole("button", { name: `Delete ${name}` }),
+      );
+      const dialog = dom.within(
+        ui.getByRole("dialog", { name: "Delete link?" }),
+      );
+      expect(hasFocus(dialog.getByRole("button", { name: "Cancel" }))).toBe(
+        true,
+      );
+      await user.click(dialog.getByRole("button", { name: "Delete" }));
+      await dom.waitFor(() =>
+        expect(ui.queryByRole("link", { name })).toBeNull(),
+      );
+    };
+    await remove("Link 2");
+    expect(hasFocus(ui.getByRole("link", { name: "Link 3" }))).toBe(true);
+    expect(ui.getAllByText("Deleted “Link 2”.")).toHaveLength(1);
+    await remove("Link 3");
+    expect(hasFocus(ui.getByRole("link", { name: "Link 1" }))).toBe(true);
+    await remove("Link 1");
+    expect(hasFocus(ui.getByRole("button", { name: "Save a new link" }))).toBe(
+      true,
+    );
+  });
+
+  it("ties a save error to the field and announces a later success", async () => {
+    failSave = true;
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    await user.click(ui.getByRole("button", { name: "Save a new link" }));
+    const dialog = dom.within(
+      ui.getByRole("dialog", { name: "Save a new link" }),
+    );
+    const field = dialog.getByLabelText("Link");
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    await user.type(field, "https://example.com/new");
+    await user.click(dialog.getByRole("button", { name: "Save link" }));
+    const error = await dialog.findByRole("alert");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBe(error.id);
+    failSave = false;
+    await user.click(dialog.getByRole("button", { name: "Save link" }));
+    expect(await ui.findByText("Link saved.")).toBeTruthy();
+  });
+
+  it("announces search results", async () => {
+    links = [card(1), card(2)];
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    await ui.findByRole("link", { name: "Link 1" });
+    // The count must come from the new results, not from the list still on screen.
+    links = [card(1)];
+    await user.type(ui.getByRole("searchbox"), "Link");
+    expect(await ui.findByText("1 link found.")).toBeTruthy();
+    links = [];
+    await user.type(ui.getByRole("searchbox"), "x");
+    expect(await ui.findByText("No links found.")).toBeTruthy();
+  });
 });

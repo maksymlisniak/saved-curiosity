@@ -9,6 +9,8 @@ export function useLinkShelf(getToken: () => Promise<string | null>) {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  /** The search and page that the current items answer. */
+  const [shown, setShown] = useState({ search: "", page: 1 });
   const [hasMore, setHasMore] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -83,6 +85,7 @@ export function useLinkShelf(getToken: () => Promise<string | null>) {
       .then((data) => {
         if (!controller.signal.aborted) {
           setItems(data.items);
+          setShown({ search, page });
           setHasMore(data.hasMore);
           setHasLoaded(true);
         }
@@ -152,6 +155,7 @@ export function useLinkShelf(getToken: () => Promise<string | null>) {
 
   return {
     items,
+    shown,
     page,
     searchInput,
     setSearchInput,

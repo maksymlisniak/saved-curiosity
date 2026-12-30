@@ -77,7 +77,12 @@ export default function LinkInsights({
               </button>
             </form>
           </div>
-          <div className="link-insight-dialog-content">
+          <div
+            className="link-insight-dialog-content"
+            role="region"
+            aria-labelledby={headingId}
+            tabIndex={0}
+          >
             <section>
               <h3>Summary</h3>
               <p>{summary}</p>

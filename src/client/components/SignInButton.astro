@@ -16,7 +16,7 @@ const { variant = "primary" } = Astro.props;
     justify-content: center;
     min-height: 44px;
     border-radius: 6px;
-    font-size: 14px;
+    font-size: 0.875rem;
     font-weight: 650;
     white-space: nowrap;
     cursor: pointer;
@@ -26,9 +26,11 @@ const { variant = "primary" } = Astro.props;
     outline-offset: 3px;
   }
   .primary {
+    /* Seen only in forced colors, where the background is dropped. */
+    border: 1px solid transparent;
     min-height: 52px;
     padding: 0 26px;
-    font-size: 16px;
+    font-size: 1rem;
     background: var(--color-primary);
     color: var(--color-primary-content);
   }

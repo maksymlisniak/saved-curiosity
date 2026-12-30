@@ -52,7 +52,7 @@ const [before, after] = page.summary.split(remembered);
   }
   .recall-word p:last-child {
     margin-top: 4px;
-    font-size: clamp(56px, 7.6vw, 104px);
+    font-size: min(clamp(3.5rem, 7.6vw, 6.5rem), 21vw);
     font-weight: 800;
     line-height: 1;
     letter-spacing: -0.055em;
@@ -73,7 +73,7 @@ const [before, after] = page.summary.split(remembered);
   }
   h3 {
     margin: 6px 0 8px;
-    font-size: 21px;
+    font-size: 1.3125rem;
     font-weight: 750;
     line-height: 1.25;
     letter-spacing: -0.025em;
@@ -83,7 +83,7 @@ const [before, after] = page.summary.split(remembered);
     text-underline-offset: 3px;
   }
   .recall-page p:last-child {
-    font-size: 15px;
+    font-size: 0.9375rem;
     line-height: 1.6;
   }
   mark {
