@@ -204,7 +204,7 @@ The working directory, GitHub `main`, and deployed Worker can contain different 
 | Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/errors.ts`](./src/server/scraping/errors.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts), [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) |
 | Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts), [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 | Where are job states, timers, and fields defined? | [`src/server/db/schema.ts`](./src/server/db/schema.ts), [`src/server/retry.ts`](./src/server/retry.ts) |
-| What happens to lost or problematic jobs? | [`src/server/background/`](./src/server/background/), [`src/server/admin/issues.ts`](./src/server/admin/issues.ts) |
+| What happens to lost or problematic jobs? | [`src/server/background/`](./src/server/background/), [`src/server/admin/repository.ts`](./src/server/admin/repository.ts) |
 | Which resources and limits are configured? | [`wrangler.jsonc`](./wrangler.jsonc), [README: Application limits](./README.md#application-limits) |
 | How should background processing be changed reliably? | [`RELIABILITY.md`](./RELIABILITY.md) |
 

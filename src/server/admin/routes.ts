@@ -1,7 +1,9 @@
 import { Hono } from "hono";
+import { markReviewed } from "../background/dead-letters";
 import { aiBudget } from "../limits";
 import type { AppEnv } from "../middlewares/auth";
 import { getIssues, renderIssues } from "./issues";
+import { readEnrichmentCounts, readWaitingUsers } from "./repository";
 
 async function sameSecret(left: string, right: string): Promise<boolean> {
   const encoder = new TextEncoder();
@@ -66,17 +68,8 @@ adminRoutes.get("/", async (c) => {
   const budget = aiBudget(c.env);
   const [usage, jobs, waitingUsers, issues] = await Promise.all([
     budget.used(timestamp),
-    c.env.DB.prepare(
-      "SELECT SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN status = 'complete' THEN 1 ELSE 0 END) AS complete, MIN(CASE WHEN status = 'pending' THEN (SELECT created_at FROM links WHERE links.id = link_enrichments.link_id) END) AS oldest FROM link_enrichments",
-    ).first<{
-      pending: number | null;
-      failed: number | null;
-      complete: number | null;
-      oldest: number | null;
-    }>(),
-    c.env.DB.prepare(
-      "SELECT COUNT(DISTINCT links.user_id) AS users FROM link_enrichments JOIN links ON links.id = link_enrichments.link_id WHERE link_enrichments.status = 'pending'",
-    ).first<{ users: number }>(),
+    readEnrichmentCounts(c.env.DB),
+    readWaitingUsers(c.env.DB),
     getIssues(c.env.DB),
   ]);
   const n = (value: number | null | undefined) =>
@@ -118,10 +111,6 @@ adminRoutes.post("/review", async (c) => {
     )
   )
     return c.text("Invalid request", 400);
-  await c.env.DB.prepare(
-    "UPDATE dead_letter_receipts SET reviewed_at = unixepoch() WHERE id = ? AND reviewed_at IS NULL",
-  )
-    .bind(id)
-    .run();
+  await markReviewed(c.env.DB, id);
   return c.redirect("/admin", 303);
 });

@@ -1,4 +1,5 @@
 import type { D1Database, Message } from "@cloudflare/workers-types";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";
 import { deadLetterReceipts } from "../db/schema";
 import { errorType } from "../log";
@@ -81,4 +82,20 @@ export async function recordDeadLetter(
     });
     message.retry({ delaySeconds: 900 });
   }
+}
+
+/** Marks a receipt as reviewed. A second review keeps the time of the first. */
+export async function markReviewed(database: D1Database, id: string) {
+  await withD1Errors(
+    getDb(database)
+      .update(deadLetterReceipts)
+      .set({ reviewedAt: sql`unixepoch()` })
+      .where(
+        and(
+          eq(deadLetterReceipts.id, id),
+          isNull(deadLetterReceipts.reviewedAt),
+        ),
+      )
+      .run(),
+  );
 }
