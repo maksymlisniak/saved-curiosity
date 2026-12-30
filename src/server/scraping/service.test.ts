@@ -3,7 +3,12 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 import { eq } from "drizzle-orm";
 import { useTestDatabase } from "../../../test/database";
 import { getDb } from "../db/db";
-import { links, linkScrapes, scrapeCleanup } from "../db/schema";
+import {
+  firecrawlReservations,
+  links,
+  linkScrapes,
+  scrapeCleanup,
+} from "../db/schema";
 import {
   cleanupScrapeObjects,
   processScrape as processScrapeImplementation,
@@ -93,6 +98,42 @@ describe("scrape processing", () => {
       expect(stored).toHaveLength(change === "delete" ? 0 : 1);
     });
   }
+  it("sends Firecrawl the address after redirects", async () => {
+    const link = await createLink({
+      userId: "user_a",
+      url: "https://example.com/start",
+      title: "Example",
+      host: "example.com",
+      scrapeStatus: "pending",
+      scrapeKey: "scrapes/test.md",
+    });
+    const sent: unknown[] = [];
+    const fetcher = async (_url: unknown, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)).url);
+      return new Response(null, { status: 503 });
+    };
+    globalThis.fetch = fetcher as unknown as typeof fetch;
+    const redirect = Object.assign(
+      async (input: Parameters<typeof fetch>[0]) =>
+        String(input) === "https://example.com/start"
+          ? new Response(null, {
+              status: 302,
+              headers: { Location: "https://www.example.com/final" },
+            })
+          : new Response(null, { status: 200 }),
+      { preconnect: originalFetch.preconnect },
+    );
+    await processScrapeImplementation(
+      { linkId: link.id, userId: "user_a", key: "scrapes/test.md" },
+      {
+        DB: testDb.database,
+        SCRAPE_CONTENT: {} as R2Bucket,
+        FIRECRAWL_API_KEY: "test",
+        metadataFetch: redirect,
+      },
+    );
+    expect(sent).toEqual(["https://www.example.com/final"]);
+  });
   it("recovers pending jobs from D1 after an enqueue failure", async () => {
     const link = await createLink({
       userId: "user_a",
@@ -620,7 +661,12 @@ describe("scrape processing", () => {
     const wait = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let duplicate!: () => void;
+    const duplicated = new Promise<void>((resolve) => {
+      duplicate = resolve;
+    });
     const fetcher = mock(async () => {
+      if (fetcher.mock.calls.length > 1) duplicate();
       await wait;
       return Response.json({ success: true, data: { markdown: "# Page" } });
     });
@@ -635,9 +681,12 @@ describe("scrape processing", () => {
     const first = processScrape(job, env);
     while (fetcher.mock.calls.length === 0)
       await new Promise((resolve) => setTimeout(resolve, 5));
-    await processScrape(job, env);
+    const second = processScrape(job, env);
+    await Promise.race([second, duplicated]);
+    const callsBeforeRelease = fetcher.mock.calls.length;
     release();
-    await first;
+    await Promise.all([first, second]);
+    expect(callsBeforeRelease).toBe(1);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(put).toHaveBeenCalledTimes(1);
   });
@@ -938,4 +987,371 @@ describe("background metadata failure", () => {
       Math.floor(Date.now() / 1000),
     );
   });
+});
+
+describe("scrape ownership and limits", () => {
+  const key = "scrapes/test.md";
+  const createPendingLink = () =>
+    createLink({
+      userId: "user_a",
+      url: "https://example.com",
+      title: "Original title",
+      description: "Original description",
+      image: "https://example.com/original.png",
+      host: "example.com",
+      scrapeStatus: "pending",
+      scrapeKey: key,
+    });
+  const getJob = (linkId: number) =>
+    getDb(testDb.database)
+      .select()
+      .from(linkScrapes)
+      .where(eq(linkScrapes.linkId, linkId))
+      .get();
+  const pageResponse = () =>
+    Response.json({
+      success: true,
+      data: {
+        markdown: "# Page",
+        metadata: {
+          title: "New title",
+          description: "New description",
+          ogImage: "https://example.com/new.png",
+        },
+      },
+    });
+  // Keeps objects like R2 does, so a test can check what is left.
+  const memoryBucket = (onPut: () => Promise<void> = async () => {}) => {
+    const objects = new Map<string, string>();
+    const bucket = {
+      put: async (name: string, value: string) => {
+        objects.set(name, value);
+        await onPut();
+        return null;
+      },
+      delete: async (name: string) => {
+        objects.delete(name);
+      },
+    } as unknown as R2Bucket;
+    return { objects, bucket };
+  };
+
+  for (const outcome of ["success", "failure"] as const) {
+    it(`leaves the job and page details unchanged when a replaced worker ends with ${outcome}`, async () => {
+      const db = getDb(testDb.database);
+      const link = await createPendingLink();
+      let replaced: Awaited<ReturnType<typeof getJob>>;
+      globalThis.fetch = mock(async () => {
+        await db
+          .update(linkScrapes)
+          .set({
+            scrapeLease: "new-owner",
+            scrapeLeaseUntil: Math.floor(Date.now() / 1000) + 120,
+          })
+          .where(eq(linkScrapes.linkId, link.id));
+        replaced = await getJob(link.id);
+        return outcome === "success"
+          ? pageResponse()
+          : new Response(null, { status: 503 });
+      }) as unknown as typeof fetch;
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: memoryBucket().bucket,
+          FIRECRAWL_API_KEY: "test",
+        },
+      );
+      expect(replaced).toMatchObject({ scrapeLease: "new-owner" });
+      expect(await getJob(link.id)).toEqual(replaced);
+      expect(
+        await db.select().from(links).where(eq(links.id, link.id)).get(),
+      ).toEqual(link);
+    });
+  }
+
+  it("keeps the page details of a new owner that completed first", async () => {
+    const db = getDb(testDb.database);
+    const link = await createPendingLink();
+    const getLink = () =>
+      db.select().from(links).where(eq(links.id, link.id)).get();
+    let completedJob: Awaited<ReturnType<typeof getJob>>;
+    let completedLink: Awaited<ReturnType<typeof getLink>>;
+    globalThis.fetch = mock(async () => {
+      await db
+        .update(linkScrapes)
+        .set({
+          scrapeStatus: "complete",
+          scrapeContentKey: `${key}/new-owner`,
+          scrapeLease: null,
+          scrapeLeaseUntil: null,
+        })
+        .where(eq(linkScrapes.linkId, link.id));
+      await db
+        .update(links)
+        .set({ title: "New owner's title" })
+        .where(eq(links.id, link.id));
+      completedJob = await getJob(link.id);
+      completedLink = await getLink();
+      return pageResponse();
+    }) as unknown as typeof fetch;
+    await processScrape(
+      { linkId: link.id, userId: "user_a", key },
+      {
+        DB: testDb.database,
+        SCRAPE_CONTENT: memoryBucket().bucket,
+        FIRECRAWL_API_KEY: "test",
+      },
+    );
+    expect(completedLink).toMatchObject({ title: "New owner's title" });
+    expect(await getLink()).toEqual(completedLink);
+    expect(await getJob(link.id)).toEqual(completedJob);
+  });
+
+  it("records content for cleanup before writing it to R2", async () => {
+    const link = await createPendingLink();
+    globalThis.fetch = mock(async () =>
+      pageResponse(),
+    ) as unknown as typeof fetch;
+    // Checked after the call: processScrape would catch an error thrown here.
+    let recorded: string[] = [];
+    let written: string[] = [];
+    const { objects, bucket } = memoryBucket(async () => {
+      written = [...objects.keys()];
+      recorded = (
+        await getDb(testDb.database).select().from(scrapeCleanup)
+      ).map((record) => record.key);
+    });
+    await processScrape(
+      { linkId: link.id, userId: "user_a", key },
+      {
+        DB: testDb.database,
+        SCRAPE_CONTENT: bucket,
+        FIRECRAWL_API_KEY: "test",
+      },
+    );
+    expect(written).toHaveLength(1);
+    expect(recorded).toEqual(written);
+  });
+
+  it("keeps new content when cleanup runs between the R2 write and the D1 save", async () => {
+    const db = getDb(testDb.database);
+    const link = await createPendingLink();
+    globalThis.fetch = mock(async () =>
+      pageResponse(),
+    ) as unknown as typeof fetch;
+    let time = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => time);
+    let cleanups = 0;
+    const { objects, bucket } = memoryBucket(async () => {
+      // The worker may still hold its lease this long after the write.
+      time += 119_000;
+      await cleanupScrapeObjects({
+        DB: testDb.database,
+        SCRAPE_CONTENT: bucket,
+      });
+      cleanups++;
+    });
+    try {
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: bucket,
+          FIRECRAWL_API_KEY: "test",
+        },
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    expect(cleanups).toBe(1);
+    const job = await getJob(link.id);
+    expect(job).toMatchObject({ scrapeStatus: "complete" });
+    expect([...objects.keys()]).toEqual([job!.scrapeContentKey!]);
+    expect(await db.select().from(scrapeCleanup)).toHaveLength(0);
+  });
+
+  it("does not clean up an object before its time", async () => {
+    const db = getDb(testDb.database);
+    const { objects, bucket } = memoryBucket();
+    objects.set("due", "old");
+    objects.set("later", "new");
+    const later = {
+      key: "later",
+      notBefore: Math.floor(Date.now() / 1000) + 3600,
+    };
+    await db
+      .insert(scrapeCleanup)
+      .values([{ key: "due", notBefore: 0 }, later]);
+    await cleanupScrapeObjects({ DB: testDb.database, SCRAPE_CONTENT: bucket });
+    expect([...objects.keys()]).toEqual(["later"]);
+    expect(await db.select().from(scrapeCleanup)).toEqual([later]);
+  });
+
+  for (const [name, settings] of [
+    ["the Firecrawl key is missing", { FIRECRAWL_API_KEY: "" }],
+    ...["FIRECRAWL_MAX_CONCURRENCY", "FIRECRAWL_REQUESTS_PER_MINUTE"].flatMap(
+      (variable) =>
+        ["0", "abc", "1.5"].map(
+          (value) =>
+            [`${variable} is ${value}`, { [variable]: value }] as const,
+        ),
+    ),
+  ] as const) {
+    it(`fails without a reservation or request when ${name}`, async () => {
+      const link = await createPendingLink();
+      const provider = mock(async () => pageResponse());
+      globalThis.fetch = provider as unknown as typeof fetch;
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: memoryBucket().bucket,
+          FIRECRAWL_API_KEY: "test",
+          ...settings,
+        },
+      );
+      expect(provider).not.toHaveBeenCalled();
+      expect(
+        await getDb(testDb.database).select().from(firecrawlReservations),
+      ).toHaveLength(0);
+      expect(await getJob(link.id)).toMatchObject({
+        scrapeStatus: "failed",
+        scrapeError: "configuration_error",
+        scrapeRetryAt: null,
+      });
+    });
+  }
+
+  it("releases the lease and waits 60 seconds when Firecrawl has no capacity", async () => {
+    const link = await createPendingLink();
+    const provider = mock(async () => pageResponse());
+    globalThis.fetch = provider as unknown as typeof fetch;
+    const time = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await getDb(testDb.database)
+        .insert(firecrawlReservations)
+        .values({
+          id: "other-job",
+          startedAt: time,
+          activeUntil: time + 120_000,
+        });
+      await processScrape(
+        { linkId: link.id, userId: "user_a", key },
+        {
+          DB: testDb.database,
+          SCRAPE_CONTENT: memoryBucket().bucket,
+          FIRECRAWL_API_KEY: "test",
+          FIRECRAWL_MAX_CONCURRENCY: "1",
+        },
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    expect(provider).not.toHaveBeenCalled();
+    expect(await getJob(link.id)).toMatchObject({
+      scrapeStatus: "pending",
+      scrapeAttempts: 0,
+      scrapeLease: null,
+      scrapeLeaseUntil: null,
+      scrapeRetryAt: Math.floor(time / 1000) + 60,
+    });
+  });
+
+  it("does not defer a job for capacity after another worker takes the lease", async () => {
+    const link = await createPendingLink();
+    const provider = mock(async () => pageResponse());
+    globalThis.fetch = provider as unknown as typeof fetch;
+    const time = Date.now();
+    await getDb(testDb.database)
+      .insert(firecrawlReservations)
+      .values([
+        { id: "expired", startedAt: 0, activeUntil: 0 },
+        { id: "other-job", startedAt: time, activeUntil: time + 120_000 },
+      ]);
+    // Removing the expired reservation is the last step before the capacity check.
+    await testDb.database
+      .prepare(
+        "CREATE TRIGGER replace_lease AFTER DELETE ON firecrawl_reservations BEGIN UPDATE link_scrapes SET scrape_lease = 'new-owner', scrape_lease_until = 9999999999; END",
+      )
+      .run();
+    await processScrape(
+      { linkId: link.id, userId: "user_a", key },
+      {
+        DB: testDb.database,
+        SCRAPE_CONTENT: memoryBucket().bucket,
+        FIRECRAWL_API_KEY: "test",
+        FIRECRAWL_MAX_CONCURRENCY: "1",
+      },
+    );
+    expect(provider).not.toHaveBeenCalled();
+    expect(await getJob(link.id)).toMatchObject({
+      scrapeStatus: "pending",
+      scrapeAttempts: 0,
+      scrapeError: null,
+      scrapeLease: "new-owner",
+      scrapeLeaseUntil: 9999999999,
+      scrapeRetryAt: null,
+    });
+  });
+});
+
+describe("failed cleanup query", () => {
+  // Everything a logged error can show, including the errors that caused it.
+  const errorText = (error: unknown): string =>
+    error instanceof Error
+      ? [error.message, error.stack, errorText(error.cause)].join("\n")
+      : String(error);
+  const rejectDelete =
+    "CREATE TRIGGER reject_cleanup BEFORE DELETE ON scrape_cleanup BEGIN SELECT RAISE(ABORT, 'cleanup unavailable'); END";
+  for (const [name, contentKey, breakQuery, message, r2Deletes] of [
+    [
+      "the cleanup record cannot be deleted",
+      "other-key",
+      rejectDelete,
+      "cleanup unavailable",
+      1,
+    ],
+    [
+      "the record of an object in use cannot be deleted",
+      "private-key",
+      rejectDelete,
+      "cleanup unavailable",
+      0,
+    ],
+    [
+      "the use of an object cannot be checked",
+      "private-key",
+      "DROP TABLE link_scrapes",
+      "no such table: link_scrapes",
+      0,
+    ],
+  ] as const) {
+    it(`does not expose the R2 key when ${name}`, async () => {
+      await createLink({
+        userId: "user_a",
+        url: "https://example.com",
+        title: "Example",
+        host: "example.com",
+        scrapeStatus: "complete",
+        scrapeContentKey: contentKey,
+      });
+      await getDb(testDb.database)
+        .insert(scrapeCleanup)
+        .values({ key: "private-key", notBefore: 0 });
+      await testDb.database.prepare(breakQuery).run();
+      const remove = mock(async () => {});
+      const error = await cleanupScrapeObjects({
+        DB: testDb.database,
+        SCRAPE_CONTENT: { delete: remove } as unknown as R2Bucket,
+      }).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      expect(remove).toHaveBeenCalledTimes(r2Deletes);
+      expect(errorText(error)).toContain(message);
+      expect(errorText(error)).not.toContain("private-key");
+    });
+  }
 });

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { adminRoutes } from "./admin/routes";
-import { errorType } from "./background/logging";
+import { errorType } from "./log";
 import { deadLetterTask, recordDeadLetter } from "./background/dead-letters";
 import { createLinksRoutes } from "./links/routes";
 import {
@@ -9,14 +9,8 @@ import {
   requireUser,
   type AppEnv,
 } from "./middlewares/auth";
-import {
-  cleanupScrapeObjects,
-  processScrape,
-  recoverPendingScrapes,
-  type ScrapeJob,
-} from "./scraping/service";
-import { processEnrichment, type EnrichmentJob } from "./enrichment/service";
-import { recoverPendingEnrichments } from "./enrichment/dispatch";
+import * as scraping from "./scraping";
+import * as enrichment from "./enrichment";
 import type { MessageBatch } from "@cloudflare/workers-types";
 // import { protectStaging } from "./middleware/auth";
 const app = new Hono<AppEnv>();
@@ -50,21 +44,21 @@ export default {
   fetch: app.fetch,
   async scheduled(_event: unknown, env: AppEnv["Bindings"]) {
     try {
-      await scheduledStep("recover_scrapes", () => recoverPendingScrapes(env));
+      await scheduledStep("recover_scrapes", () => scraping.recover(env));
     } finally {
       try {
         await scheduledStep("cleanup_scrape_objects", () =>
-          cleanupScrapeObjects(env),
+          scraping.cleanup(env),
         );
       } finally {
         await scheduledStep("recover_enrichments", () =>
-          recoverPendingEnrichments(env),
+          enrichment.recover(env),
         );
       }
     }
   },
   async queue(
-    batch: MessageBatch<ScrapeJob | EnrichmentJob>,
+    batch: MessageBatch<scraping.ScrapeJob | enrichment.EnrichmentJob>,
     env: AppEnv["Bindings"],
   ) {
     const deadLetter = deadLetterTask(batch.queue);
@@ -75,11 +69,11 @@ export default {
       }
       try {
         if ("kind" in message.body && message.body.kind === "enrichment") {
-          const delay = await processEnrichment(message.body, env);
+          const delay = await enrichment.process(message.body, env);
           if (delay) message.retry({ delaySeconds: delay });
           else message.ack();
         } else {
-          await processScrape(message.body as ScrapeJob, env);
+          await scraping.process(message.body as scraping.ScrapeJob, env);
           message.ack();
         }
       } catch (error) {

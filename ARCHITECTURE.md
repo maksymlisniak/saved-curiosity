@@ -40,11 +40,41 @@ An arrow from a queue or cron to the Worker means another invocation of **the sa
 | Hono on Cloudflare Workers | Serves the API and admin page; the same Worker consumes queues and runs on a schedule. | [`src/server/index.ts`](./src/server/index.ts) |
 | D1 | SQLite database for links, results, statuses, counters, and operational records. | [`src/server/db/schema.ts`](./src/server/db/schema.ts) |
 | Cloudflare Queues | Delivers background page preparation and AI jobs. | [`wrangler.jsonc`](./wrangler.jsonc) |
-| R2 | Stores the Markdown content fetched from pages. | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts) |
-| Firecrawl | Fetches and converts external page content to Markdown. | [`src/server/scraping/firecrawl.ts`](./src/server/scraping/firecrawl.ts) |
-| Workers AI | Generates summaries, key points, and tags from page text. | [`src/server/enrichment/generate.ts`](./src/server/enrichment/generate.ts) |
+| R2 | Stores the Markdown content fetched from pages. | [`src/server/content.ts`](./src/server/content.ts) |
+| Firecrawl | Fetches and converts external page content to Markdown. | [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) |
+| Workers AI | Generates summaries, key points, and tags from page text. | [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 
 **Environment distinction:** production has separate D1, R2, and queues. A Cloudflare `production` environment does not by itself mean Clerk uses a Production instance: the current configuration contains a Clerk Development publishable key. Secrets and actual service settings must be checked separately.
+
+### Server modules
+
+Each module in `src/server/` has one responsibility, and only the owner of a table writes it. [ADR 0002](./docs/adr/0002-server-module-boundaries.md) explains the decision and lists the allowed reads across tables; `bun run lint` checks part of the rules.
+
+| Module | Owns |
+| --- | --- |
+| [`providers/`](./src/server/providers/) | Every call to Workers AI and Firecrawl: keys, models, formats, timeouts, error codes. Others import only [`index.ts`](./src/server/providers/index.ts). |
+| [`limits/`](./src/server/limits/) | The daily AI budget and the Firecrawl rate and concurrency limits; `ai_daily_usage`, `ai_user_daily_usage`, `firecrawl_reservations`. |
+| [`content.ts`](./src/server/content.ts) | Page Markdown in R2: write, bounded read, delete. |
+| [`links/`](./src/server/links/) | `links` and the `/api/links` routes: save, list, search, export, delete. |
+| [`scraping/`](./src/server/scraping/) | Page preparation: `link_scrapes`, `scrape_cleanup`, and the recovery and retry of its jobs. |
+| [`enrichment/`](./src/server/enrichment/) | `link_enrichments`, `tags`, `link_tags`, the prompt and result rules, and the recovery and retry of its jobs. |
+| [`background/`](./src/server/background/) | `dead_letter_receipts`, including the review mark, and job fingerprints. |
+| [`admin/`](./src/server/admin/) | The dashboard. It reads every table; its only write marks a receipt as reviewed, through `background/`. |
+| [`log.ts`](./src/server/log.ts), [`retry.ts`](./src/server/retry.ts), [`public-url.ts`](./src/server/public-url.ts), [`db/`](./src/server/db/) | Safe logging, retry timing, the public URL check, and the schema and database access. |
+
+A file may import from a level below it, never from one above:
+
+```text
+index.ts, admin/
+  links/routes.ts, links/service.ts
+    middlewares/auth.ts (job types only)
+    scraping/
+      enrichment/
+        links/repository.ts
+          db/
+```
+
+`links/` appears twice: jobs refer to `links/repository.ts`, while `links/service.ts` coordinates saving and deleting. `providers/`, `limits/`, `content.ts` and `background/` are on the level of `links/repository.ts` and do not import each other.
 
 ## 3. The path of a link
 
@@ -95,7 +125,7 @@ This diagram shows the usual successful path. Section 6 explains what happens on
 
 The original submitted URL remains on the link record. URL and redirect validation alone does not establish complete protection against every DNS-rebinding scenario; Firecrawl's network guarantees have not been independently established either.
 
-Code: [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts), [`src/server/links/public-url.ts`](./src/server/links/public-url.ts).
+Code: [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts), [`src/server/public-url.ts`](./src/server/public-url.ts).
 
 ### Step 2: Prepare the page — scrape
 
@@ -106,7 +136,7 @@ Code: [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server
 
 Currently, the direct metadata request runs **before** Firecrawl. Certain failures in that request prevent the Firecrawl step, even if Firecrawl could have reached the page. The saved link remains in the library.
 
-Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/links/metadata.ts`](./src/server/links/metadata.ts).
+Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts), [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) (the Firecrawl call).
 
 ### Step 3: AI enrichment
 
@@ -117,7 +147,7 @@ Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`sr
 
 An attempt is counted when reserved, before the AI call, even if the call subsequently fails. A per-user quota does not provide fair scheduling between users or guarantee waiting times.
 
-Code: [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/dispatch.ts`](./src/server/enrichment/dispatch.ts), [`src/server/enrichment/generate.ts`](./src/server/enrichment/generate.ts).
+Code: [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/dispatch.ts`](./src/server/enrichment/dispatch.ts), [`src/server/enrichment/generate.ts`](./src/server/enrichment/generate.ts) (prompt and result rules), [`src/server/providers/`](./src/server/providers/) (the Workers AI call).
 
 ### Step 4: Display, search, and deletion
 
@@ -201,10 +231,11 @@ The working directory, GitHub `main`, and deployed Worker can contain different 
 | --- | --- |
 | Which HTTP routes and background handlers exist? | [`src/server/index.ts`](./src/server/index.ts) |
 | How is a link saved or deleted? | [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts) |
-| Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/links/metadata.ts`](./src/server/links/metadata.ts) |
-| Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts) |
+| Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/errors.ts`](./src/server/scraping/errors.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts), [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) |
+| Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts), [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 | Where are job states, timers, and fields defined? | [`src/server/db/schema.ts`](./src/server/db/schema.ts), [`src/server/retry.ts`](./src/server/retry.ts) |
-| What happens to lost or problematic jobs? | [`src/server/background/`](./src/server/background/), [`src/server/admin/issues.ts`](./src/server/admin/issues.ts) |
+| How are lost jobs recovered? | `recoverPendingScrapes` in [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), `recoverPendingEnrichments` in [`src/server/enrichment/dispatch.ts`](./src/server/enrichment/dispatch.ts) |
+| What happens to dead letters and problematic jobs? | [`src/server/background/dead-letters.ts`](./src/server/background/dead-letters.ts), [`src/server/admin/repository.ts`](./src/server/admin/repository.ts) |
 | Which resources and limits are configured? | [`wrangler.jsonc`](./wrangler.jsonc), [README: Application limits](./README.md#application-limits) |
 | How should background processing be changed reliably? | [`RELIABILITY.md`](./RELIABILITY.md) |
 

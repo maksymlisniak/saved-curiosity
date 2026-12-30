@@ -2,7 +2,7 @@ import { useTestDatabase } from "../../../test/database";
 import { describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { getDb } from "../db/db";
-import { links } from "../db/schema";
+import { links, linkScrapes } from "../db/schema";
 import { createLinksService } from "./service";
 
 const testDb = useTestDatabase();
@@ -144,5 +144,40 @@ describe("links service", () => {
     );
     expect((await bob.list(1, 20)).items).toHaveLength(0);
     expect(await bob.delete(saved.id)).toBe(false);
+  });
+
+  it("finds only links that match every search word", async () => {
+    const service = createLinksService(testDb.database, "alice");
+    const both = await service.save("https://example.com/red/bicycle");
+    await service.save("https://example.com/red/car");
+    const ids = async (search: string) =>
+      (await service.list(1, 20, search)).items.map((link) => link.id);
+    expect(await ids("red")).toHaveLength(2);
+    expect(await ids("Bicy, red")).toEqual([both.id]);
+  });
+});
+
+describe("scrape and enrichment status", () => {
+  it("stores a link saved without a scrape key as not requested", async () => {
+    const saved = await createLinksService(testDb.database, "alice").save(
+      "https://example.com",
+    );
+    expect(
+      await getDb(testDb.database).select().from(linkScrapes),
+    ).toMatchObject([
+      { linkId: saved.id, scrapeStatus: "not_requested", scrapeKey: null },
+    ]);
+  });
+
+  it("lists a completed scrape without an enrichment as pending", async () => {
+    const service = createLinksService(testDb.database, "alice");
+    const saved = await service.save("https://example.com", "job");
+    await getDb(testDb.database)
+      .update(linkScrapes)
+      .set({ scrapeStatus: "complete", scrapeContentKey: "content" })
+      .where(eq(linkScrapes.linkId, saved.id));
+    expect((await service.list(1, 20)).items).toMatchObject([
+      { id: saved.id, scrapeStatus: "complete", enrichmentStatus: "pending" },
+    ]);
   });
 });

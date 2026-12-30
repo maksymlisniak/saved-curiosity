@@ -1,5 +1,5 @@
 import { Parser } from "htmlparser2";
-import { parsePublicUrl } from "./public-url";
+import { parsePublicUrl } from "../public-url";
 
 const MAX_HTML_BYTES = 1024 * 1024;
 const MAX_REDIRECTS = 5;

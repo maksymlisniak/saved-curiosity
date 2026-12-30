@@ -19,23 +19,52 @@ const scrapeResponse = z.object({
   }),
 });
 
-export class ScrapeError extends Error {
+export type PageContent = {
+  markdown: string;
+  title?: string | null;
+  description?: string | null;
+  image?: string | null;
+};
+
+type PageReason =
+  | "request_failed"
+  | "invalid_response"
+  | "response_too_large"
+  | "page_not_found"
+  | "page_unavailable";
+
+const messages: Record<PageReason, string> = {
+  request_failed: "The Firecrawl request failed or returned an error status.",
+  invalid_response:
+    "Firecrawl returned a response that did not match the expected structure.",
+  response_too_large:
+    "The provider response exceeded the processing size limit.",
+  page_not_found: "The target page was not found or is gone.",
+  page_unavailable: "The target page returned an error status.",
+};
+
+type PageErrorDetails = {
+  status?: number;
+  /** Set whenever status is. */
+  statusSource?: "firecrawl" | "target_page";
+  retryAfterSeconds?: number;
+};
+
+/** message is a fixed, safe description. reason is stored in D1 and must not be renamed. */
+export class PageError extends Error {
+  readonly status?: number;
+  readonly statusSource?: PageErrorDetails["statusSource"];
+  readonly retryAfterSeconds?: number;
+
   constructor(
-    readonly reason:
-      | "request_failed"
-      | "invalid_response"
-      | "response_too_large"
-      | "page_not_found"
-      | "page_unavailable"
-      | "configuration_error"
-      | "unsafe_redirect"
-      | "metadata_page_not_found"
-      | "metadata_fetch_failed",
+    readonly reason: PageReason,
     readonly retryable: boolean,
-    readonly status?: number,
-    readonly retryAfterSeconds?: number,
+    details: PageErrorDetails = {},
   ) {
-    super(`Scraping failed: ${reason}`);
+    super(messages[reason]);
+    this.status = details.status;
+    this.statusSource = details.statusSource;
+    this.retryAfterSeconds = details.retryAfterSeconds;
   }
 }
 
@@ -60,7 +89,7 @@ export async function scrapePage(
       signal: AbortSignal.timeout(60000),
     });
   } catch {
-    throw new ScrapeError("request_failed", true);
+    throw new PageError("request_failed", true);
   }
   if (!response.ok) {
     const retryAfter = response.headers.get("retry-after");
@@ -77,13 +106,12 @@ export async function scrapePage(
       retryAfterSeconds! > 2592000
     )
       retryAfterSeconds = undefined;
-    throw new ScrapeError(
+    throw new PageError(
       "request_failed",
       response.status === 408 ||
         response.status === 429 ||
         response.status >= 500,
-      response.status,
-      retryAfterSeconds,
+      { status: response.status, statusSource: "firecrawl", retryAfterSeconds },
     );
   }
   let body = "";
@@ -97,14 +125,14 @@ export async function scrapePage(
         if (done) break;
         bytes += value.byteLength;
         if (bytes > MAX_SCRAPE_RESPONSE_BYTES)
-          throw new ScrapeError("response_too_large", false);
+          throw new PageError("response_too_large", false);
         body += decoder.decode(value, { stream: true });
       }
       body += decoder.decode();
     }
   } catch (error) {
-    if (error instanceof ScrapeError) throw error;
-    throw new ScrapeError("request_failed", true);
+    if (error instanceof PageError) throw error;
+    throw new PageError("request_failed", true);
   } finally {
     if (reader) await reader.cancel().catch(() => {});
   }
@@ -112,25 +140,41 @@ export async function scrapePage(
   try {
     json = JSON.parse(body);
   } catch {
-    throw new ScrapeError("invalid_response", true);
+    throw new PageError("invalid_response", true);
   }
   const parsed = scrapeResponse.safeParse(json);
-  if (!parsed.success) throw new ScrapeError("invalid_response", true);
+  if (!parsed.success) throw new PageError("invalid_response", true);
   if (
     parsed.data.data.metadata?.statusCode === 404 ||
     parsed.data.data.metadata?.statusCode === 410
   )
-    throw new ScrapeError(
-      "page_not_found",
-      false,
-      parsed.data.data.metadata?.statusCode,
-    );
+    throw new PageError("page_not_found", false, {
+      status: parsed.data.data.metadata?.statusCode,
+      statusSource: "target_page",
+    });
   const status = parsed.data.data.metadata?.statusCode;
   if (status && status >= 400)
-    throw new ScrapeError(
+    throw new PageError(
       "page_unavailable",
       status === 408 || status === 429 || status >= 500,
-      status,
+      { status, statusSource: "target_page" },
     );
   return parsed.data.data;
+}
+
+export function createPageProvider(apiKey: string | undefined) {
+  return {
+    configured: Boolean(apiKey),
+    /** Throws PageError. */
+    async scrape(url: string): Promise<PageContent> {
+      if (!apiKey) throw new PageError("request_failed", false);
+      const { markdown, metadata } = await scrapePage(url, apiKey);
+      return {
+        markdown,
+        title: metadata?.title,
+        description: metadata?.description,
+        image: metadata?.ogImage,
+      };
+    },
+  };
 }

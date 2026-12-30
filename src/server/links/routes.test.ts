@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { useTestDatabase } from "../../../test/database";
 import { createLinksRoutes } from "./routes";
@@ -405,6 +405,24 @@ describe("links endpoints", () => {
 });
 
 describe("retry failed jobs", () => {
+  it("answers 404 for a failed scrape with an empty key", async () => {
+    const db = getDb(testDb.database);
+    await db.insert(links).values({
+      id: 1,
+      userId: "user_test",
+      url: "https://example.com",
+      host: "example.com",
+      title: "Example",
+    });
+    await db
+      .insert(linkScrapes)
+      .values({ linkId: 1, scrapeStatus: "failed", scrapeKey: "" });
+    const response = await request("/api/links/1/retry/scrape", {
+      method: "POST",
+    });
+    expect(response.status).toBe(404);
+  });
+
   it("only resets the caller's failed task and survives enqueue failure", async () => {
     const db = getDb(testDb.database);
     const [own, other] = await db
@@ -522,4 +540,196 @@ describe("retry enrichment", () => {
         .get(),
     ).toMatchObject({ status: "pending", attempts: 0, lastError: null });
   });
+});
+
+describe("retry enrichment protection", () => {
+  for (const [name, userId, status] of [
+    ["another user's failed job", "other_user", "failed"],
+    ["a complete job", "user_test", "complete"],
+    ["a pending job", "user_test", "pending"],
+  ] as const) {
+    it(`does not restart ${name}`, async () => {
+      const db = getDb(testDb.database);
+      const [link] = await db
+        .insert(links)
+        .values({
+          userId,
+          url: "https://example.com/retry",
+          title: "Example",
+          host: "example.com",
+        })
+        .returning();
+      await db.insert(linkEnrichments).values({
+        linkId: link.id,
+        contentKey: "content",
+        status,
+        attempts: 3,
+        lastError: "timeout",
+      });
+      const before = await db.select().from(linkEnrichments);
+      const jobs: unknown[] = [];
+      const response = await app.request(
+        `/api/links/${link.id}/retry/enrichment`,
+        { method: "POST" },
+        {
+          ...bindings,
+          DB: testDb.database,
+          LINK_SAVE_LIMITER: allowSaves,
+          ENRICH_QUEUE: {
+            send: async (job: unknown) => {
+              jobs.push(job);
+            },
+          },
+        },
+      );
+      expect(response.status).toBe(404);
+      expect(await db.select().from(linkEnrichments)).toEqual(before);
+      expect(jobs).toEqual([]);
+    });
+  }
+});
+
+describe("failed queue sends", () => {
+  const offline = {
+    send: async () => {
+      throw new Error("offline");
+    },
+  };
+  for (const [name, path, status, event, message] of [
+    [
+      "a save",
+      "",
+      201,
+      "scrape_enqueue_failed",
+      "Could not enqueue a scrape task.",
+    ],
+    [
+      "a scrape retry",
+      "/1/retry/scrape",
+      202,
+      "scrape_enqueue_failed",
+      "Could not enqueue a manually retried scrape task.",
+    ],
+    [
+      "an enrichment retry",
+      "/1/retry/enrichment",
+      202,
+      "ai_enrichment_enqueue_failed",
+      "Could not enqueue a manually retried AI task.",
+    ],
+  ] as const) {
+    it(`answers ${name} as usual and logs what was not sent`, async () => {
+      const db = getDb(testDb.database);
+      if (path) {
+        await db.insert(links).values({
+          id: 1,
+          userId: "user_test",
+          url: "https://example.com",
+          title: "Example",
+          host: "example.com",
+        });
+        await db
+          .insert(linkScrapes)
+          .values({ linkId: 1, scrapeStatus: "failed", scrapeKey: "job" });
+        await db
+          .insert(linkEnrichments)
+          .values({ linkId: 1, contentKey: "content", status: "failed" });
+      }
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const response = await app.request(
+          `/api/links${path}`,
+          {
+            method: "POST",
+            body: JSON.stringify({ url: "https://example.com" }),
+          },
+          {
+            ...bindings,
+            DB: testDb.database,
+            LINK_SAVE_LIMITER: allowSaves,
+            SCRAPE_QUEUE: offline,
+            ENRICH_QUEUE: offline,
+          },
+        );
+        expect(response.status).toBe(status);
+        expect(log.mock.calls).toEqual([
+          [
+            {
+              event,
+              message,
+              linkId: 1,
+              nextAction: "The task remains in D1; cron can retry delivery.",
+            },
+          ],
+        ]);
+      } finally {
+        log.mockRestore();
+      }
+    });
+  }
+});
+
+describe("failed query logs", () => {
+  // Everything a logged error can show, including the errors that caused it.
+  const errorText = (error: unknown): string =>
+    error instanceof Error
+      ? [error.message, error.stack, errorText(error.cause)].join("\n")
+      : String(error);
+  const save = {
+    method: "POST",
+    body: JSON.stringify({ url: "https://example.com/private-url" }),
+  };
+  for (const [name, table, path, init] of [
+    ["listing links", "link_scrapes", "/api/links", {}],
+    ["searching links", "link_scrapes", "/api/links?q=privatesearch", {}],
+    ["listing tags", "link_tags", "/api/links", {}],
+    ["exporting links", "links", "/api/links/export", {}],
+    [
+      "retrying a scrape",
+      "link_scrapes",
+      "/api/links/1/retry/scrape",
+      { method: "POST" },
+    ],
+    [
+      "retrying an enrichment",
+      "link_enrichments",
+      "/api/links/1/retry/enrichment",
+      { method: "POST" },
+    ],
+    ["saving a link", "link_scrapes", "/api/links", save],
+  ] as const) {
+    it(`does not log private values when ${name} fails`, async () => {
+      // Tags are only read when the list has a link.
+      await getDb(testDb.database).insert(links).values({
+        id: 1,
+        userId: "private-user",
+        url: "https://example.com/private-url",
+        host: "example.com",
+        title: "Example",
+      });
+      await testDb.database.prepare(`DROP TABLE ${table}`).run();
+      const privateApp = new Hono<AppEnv>()
+        .use("*", async (c, next) => {
+          c.set("userId", "private-user");
+          await next();
+        })
+        .route("/api/links", createLinksRoutes());
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const response = await privateApp.request(path, init, {
+          ...bindings,
+          DB: testDb.database,
+          LINK_SAVE_LIMITER: allowSaves,
+        });
+        expect(response.status).toBe(500);
+        const logged = log.mock.calls.flat().map(errorText);
+        expect(logged).toHaveLength(1);
+        expect(logged[0]).toContain(`no such table: ${table}`);
+        for (const value of ["private-user", "privatesearch", "private-url"])
+          expect(logged[0]).not.toContain(value);
+      } finally {
+        log.mockRestore();
+      }
+    });
+  }
 });

@@ -3,6 +3,7 @@ import type { MessageBatch } from "@cloudflare/workers-types";
 import { useTestDatabase } from "../../../test/database";
 import type { AppEnv } from "../middlewares/auth";
 import worker from "../index";
+import { markReviewed } from "./dead-letters";
 
 const testDb = useTestDatabase();
 const env = () => ({ DB: testDb.database }) as AppEnv["Bindings"];
@@ -73,5 +74,39 @@ describe("dead-letter recording", () => {
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe("marking a dead letter as reviewed", () => {
+  const receipts = async () =>
+    (
+      await testDb.database
+        .prepare("SELECT * FROM dead_letter_receipts ORDER BY id")
+        .all()
+    ).results;
+
+  it("sets the time of only this receipt and keeps it at a second review", async () => {
+    await testDb.database
+      .prepare(
+        "INSERT INTO dead_letter_receipts(id,queue,message_id,task) VALUES ('one','dlq','1','scrape'), ('two','dlq','2','scrape')",
+      )
+      .run();
+    const [one, two] = await receipts();
+    const start = Math.floor(Date.now() / 1000);
+    await markReviewed(testDb.database, "one");
+    const [reviewed, other] = await receipts();
+    expect(reviewed).toEqual({ ...one, reviewed_at: expect.any(Number) });
+    expect(Number(reviewed.reviewed_at)).toBeGreaterThanOrEqual(start - 1);
+    expect(other).toEqual(two);
+
+    // Both reviews can fall in one second, so move the first one to the past.
+    await testDb.database
+      .prepare(
+        "UPDATE dead_letter_receipts SET reviewed_at = 1000 WHERE id = 'one'",
+      )
+      .run();
+    await markReviewed(testDb.database, "one");
+    await markReviewed(testDb.database, "unknown");
+    expect(await receipts()).toEqual([{ ...one, reviewed_at: 1000 }, two]);
   });
 });

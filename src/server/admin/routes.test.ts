@@ -188,3 +188,49 @@ describe("background issue dashboard", () => {
     ).toMatchObject({ reviewed_at: expect.any(Number) });
   });
 });
+
+describe("dead letter review date", () => {
+  it("keeps the first review date when a receipt is reviewed again", async () => {
+    const id = crypto.randomUUID();
+    await testDb.database
+      .prepare(
+        "INSERT INTO dead_letter_receipts(id,queue,message_id,task) VALUES (?, 'dlq','msg','scrape')",
+      )
+      .bind(id)
+      .run();
+    const review = async () =>
+      (
+        await app.request(
+          "http://localhost/admin/review",
+          {
+            method: "POST",
+            headers: {
+              Authorization: auth,
+              "Content-Type": "application/x-www-form-urlencoded",
+              Origin: "http://localhost",
+            },
+            body: `id=${id}`,
+          },
+          env(),
+        )
+      ).status;
+    const reviewedAt = async () =>
+      (
+        await testDb.database
+          .prepare("SELECT reviewed_at FROM dead_letter_receipts WHERE id = ?")
+          .bind(id)
+          .first<{ reviewed_at: number | null }>()
+      )?.reviewed_at;
+    expect(await review()).toBe(303);
+    expect(await reviewedAt()).toBeGreaterThan(1000);
+    // Both reviews can fall in one second, so move the first one to the past.
+    await testDb.database
+      .prepare(
+        "UPDATE dead_letter_receipts SET reviewed_at = 1000 WHERE id = ?",
+      )
+      .bind(id)
+      .run();
+    expect(await review()).toBe(303);
+    expect(await reviewedAt()).toBe(1000);
+  });
+});
