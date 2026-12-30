@@ -40,7 +40,7 @@ An arrow from a queue or cron to the Worker means another invocation of **the sa
 | Hono on Cloudflare Workers | Serves the API and admin page; the same Worker consumes queues and runs on a schedule. | [`src/server/index.ts`](./src/server/index.ts) |
 | D1 | SQLite database for links, results, statuses, counters, and operational records. | [`src/server/db/schema.ts`](./src/server/db/schema.ts) |
 | Cloudflare Queues | Delivers background page preparation and AI jobs. | [`wrangler.jsonc`](./wrangler.jsonc) |
-| R2 | Stores the Markdown content fetched from pages. | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts) |
+| R2 | Stores the Markdown content fetched from pages. | [`src/server/content.ts`](./src/server/content.ts) |
 | Firecrawl | Fetches and converts external page content to Markdown. | [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) |
 | Workers AI | Generates summaries, key points, and tags from page text. | [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 

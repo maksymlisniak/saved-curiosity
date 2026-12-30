@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { useTestDatabase } from "../../../test/database";
 import { getDb } from "../db/db";
 import {
+  aiUserDailyUsage,
   linkEnrichments,
   links,
   linkScrapes,
@@ -1131,6 +1132,89 @@ describe("enrichment ownership and limits", () => {
     });
     expect(run).toHaveBeenCalledTimes(1);
     expect(await db.select().from(linkTags)).toHaveLength(0);
+  });
+
+  for (const [name, get, expected, message] of [
+    [
+      "is missing",
+      async () => null,
+      { status: "pending", lastError: "processing_error" },
+      "The saved page content was not found in storage.",
+    ],
+    [
+      "is too large",
+      async () => ({ size: 4 * 1024 * 1024 + 1, text: async () => "Page" }),
+      { status: "failed", lastError: "content_too_large", retryAt: null },
+      "The saved page content exceeds the processing size limit.",
+    ],
+    [
+      "cannot be opened",
+      async () => {
+        throw new Error("private-key");
+      },
+      { status: "pending", lastError: "processing_error" },
+      "Reading the saved page content failed.",
+    ],
+    [
+      "cannot be read",
+      async () => ({
+        size: 4,
+        text: async () => {
+          throw new Error("private-key");
+        },
+      }),
+      { status: "pending", lastError: "processing_error" },
+      "Reading the saved page content failed.",
+    ],
+  ] as const) {
+    it(`uses no AI request when the saved content ${name}`, async () => {
+      const job = await createJob();
+      const run = mock(async () => answer());
+      const spy = spyOn(console, "error").mockImplementation(() => {});
+      let log: Record<string, unknown>;
+      try {
+        await processEnrichment(job, {
+          DB: testDb.database,
+          SCRAPE_CONTENT: { get } as unknown as R2Bucket,
+          AI: { run },
+        });
+        expect(spy).toHaveBeenCalledTimes(1);
+        log = spy.mock.calls[0][0] as Record<string, unknown>;
+      } finally {
+        spy.mockRestore();
+      }
+      expect(run).not.toHaveBeenCalled();
+      expect(
+        await getDb(testDb.database).select().from(aiUserDailyUsage),
+      ).toHaveLength(0);
+      const state = await getState(job);
+      expect(state).toMatchObject({ ...expected, attempts: 1, lease: null });
+      if (expected.status === "pending")
+        expect(state!.retryAt!).toBeGreaterThan(Math.floor(Date.now() / 1000));
+      expect(log).toMatchObject({
+        phase: "content",
+        category: expected.lastError,
+        message,
+      });
+      // The provider is named only for failures of the AI request.
+      expect(log.provider).toBeUndefined();
+      expect(log.model).toBeUndefined();
+      expect(JSON.stringify(log)).not.toContain("private-key");
+    });
+  }
+
+  it("does not read the saved content when the AI binding is missing", async () => {
+    const job = await createJob();
+    const get = mock(async () => null);
+    await processEnrichment(job, {
+      DB: testDb.database,
+      SCRAPE_CONTENT: { get } as unknown as R2Bucket,
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(await getState(job)).toMatchObject({
+      status: "failed",
+      lastError: "configuration_error",
+    });
   });
 
   it("ignores a message that names another user", async () => {

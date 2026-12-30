@@ -1,5 +1,6 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { and, eq, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { pageContent } from "../content";
 import { getDb, withD1Errors } from "../db/db";
 import { links, linkScrapes, scrapeCleanup } from "../db/schema";
 import { classifyScrapeError, ScrapeError, type ScrapePhase } from "./errors";
@@ -117,6 +118,7 @@ export async function cleanupScrapeObjects(env: {
   SCRAPE_CONTENT: R2Bucket;
 }) {
   const db = getDb(env.DB);
+  const stored = pageContent(env.SCRAPE_CONTENT);
   const candidates = await withD1Errors(
     db
       .select()
@@ -147,7 +149,7 @@ export async function cleanupScrapeObjects(env: {
       );
       continue;
     }
-    await env.SCRAPE_CONTENT.delete(candidate.key);
+    await stored.remove(candidate.key);
     await withD1Errors(
       db
         .delete(scrapeCleanup)
@@ -315,9 +317,7 @@ export async function processScrape(
         .values({ key: contentKey, notBefore: now() + CLEANUP_DELAY_SECONDS })
         .run(),
     );
-    await env.SCRAPE_CONTENT.put(contentKey, content.markdown, {
-      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
-    });
+    await pageContent(env.SCRAPE_CONTENT).save(contentKey, content.markdown);
     const completed = sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.linkId} = ${links.id} and ${linkScrapes.scrapeContentKey} = ${contentKey})`;
     phase = "persistence";
     await withD1Errors(

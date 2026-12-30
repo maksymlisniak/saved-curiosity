@@ -1,5 +1,6 @@
 import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
+import { pageContent } from "../content";
 import { getDb, withD1Errors } from "../db/db";
 import { linkEnrichments, links } from "../db/schema";
 import { generateEnrichment, ENRICHMENT_MODEL } from "./generate";
@@ -27,7 +28,6 @@ type Env = {
   AI_DAILY_REQUEST_LIMIT?: string;
 };
 const now = () => Math.floor(Date.now() / 1000);
-const MAX_STORED_CONTENT_BYTES = 4 * 1024 * 1024;
 
 // A delay means the queue should redeliver; null means the message is complete.
 export async function processEnrichment(
@@ -75,11 +75,9 @@ export async function processEnrichment(
   try {
     if (!text.configured) throw new Error("AI binding unavailable");
     phase = "content";
-    const object = await env.SCRAPE_CONTENT.get(job.contentKey);
-    if (!object) throw new ContentMissingError();
-    if (object.size > MAX_STORED_CONTENT_BYTES)
-      throw new ContentTooLargeError();
-    const markdown = await object.text();
+    const content = await pageContent(env.SCRAPE_CONTENT).read(job.contentKey);
+    if (content.state === "missing") throw new ContentMissingError();
+    if (content.state === "too_large") throw new ContentTooLargeError();
     const budget = aiBudget(env);
     const quotaTime = Date.now();
     phase = "quota";
@@ -114,7 +112,7 @@ export async function processEnrichment(
       return null;
     }
     phase = "ai";
-    const result = await generateEnrichment(markdown, [], text);
+    const result = await generateEnrichment(content.markdown, [], text);
     phase = "persistence";
     const isOwned =
       "EXISTS (SELECT 1 FROM link_enrichments WHERE link_id = ? AND content_key = ? AND status = 'pending' AND lease = ? AND lease_until >= unixepoch())";
