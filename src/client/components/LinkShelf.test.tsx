@@ -112,7 +112,7 @@ describe("LinkShelf", () => {
     );
     expect(ui.getByText("one · two · +1")).toBeTruthy();
     await user.click(
-      ui.getByRole("button", { name: "View AI summary for Link 1" }),
+      ui.getByRole("button", { name: "View summary for Link 1" }),
     );
     const dialog = ui.getByRole("dialog", { name: "Link 1" });
     expect(dom.within(dialog).getByText("First point")).toBeTruthy();

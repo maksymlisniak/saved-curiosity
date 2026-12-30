@@ -8,14 +8,17 @@ type LinkItemProps = {
   host: string;
   description: string | null;
   image: string | null;
-  createdAt: string;
+  createdAt?: string;
   scrapeStatus?: string;
   aiSummary?: string | null;
   aiKeyPoints?: string[] | null;
   readingMinutes?: number | null;
   tags?: string[];
-  onDelete: () => void;
+  /** No Delete button without it. */
+  onDelete?: () => void;
   lazy?: boolean;
+  summaryLabel?: string;
+  headingLevel?: 2 | 3;
 };
 
 const LinkItem = ({
@@ -32,10 +35,13 @@ const LinkItem = ({
   tags,
   onDelete,
   lazy = false,
+  summaryLabel,
+  headingLevel = 2,
 }: LinkItemProps) => {
+  const Heading = `h${headingLevel}` as const;
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState("");
-  const date = new Date(createdAt);
+  const date = new Date(createdAt ?? "");
   const validDate = !Number.isNaN(date.getTime());
   const now = new Date();
   const days = validDate
@@ -102,7 +108,7 @@ const LinkItem = ({
         </figure>
         <div className="link-card-body">
           <p className="text-sm text-base-content/60">{host}</p>
-          <h2 className="link-card-title">
+          <Heading className="link-card-title">
             <a
               className="link link-hover"
               href={url}
@@ -111,7 +117,7 @@ const LinkItem = ({
             >
               {title}
             </a>
-          </h2>
+          </Heading>
           {description && !aiSummary && (
             <p className="link-card-description">{description}</p>
           )}
@@ -142,6 +148,7 @@ const LinkItem = ({
               keyPoints={aiKeyPoints}
               readingMinutes={readingMinutes}
               tags={tags}
+              label={summaryLabel}
             />
           )}
           {shareMessage && (
@@ -159,15 +166,17 @@ const LinkItem = ({
             >
               <Share2 size={16} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm btn-square"
-              onClick={onDelete}
-              aria-label={`Delete ${title}`}
-              title="Delete"
-            >
-              <Trash2 size={16} aria-hidden="true" />
-            </button>
+            {onDelete && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm btn-square"
+                onClick={onDelete}
+                aria-label={`Delete ${title}`}
+                title="Delete"
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </article>

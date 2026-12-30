@@ -9,6 +9,8 @@ type LinkInsightsProps = {
   keyPoints?: string[] | null;
   readingMinutes?: number | null;
   tags?: string[];
+  /** What the summary is called. */
+  label?: string;
 };
 
 export default function LinkInsights({
@@ -19,6 +21,7 @@ export default function LinkInsights({
   keyPoints,
   readingMinutes,
   tags = [],
+  label = "AI summary",
 }: LinkInsightsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
@@ -26,7 +29,7 @@ export default function LinkInsights({
     <>
       <div className="link-insight-preview">
         <p className="link-insight-label">
-          AI summary
+          {label}
           {readingMinutes != null ? ` · ~${readingMinutes} min read` : ""}
         </p>
         <p className="link-insight-excerpt">{summary}</p>
@@ -40,7 +43,7 @@ export default function LinkInsights({
           type="button"
           className="link-insight-open"
           onClick={() => dialog.current?.showModal()}
-          aria-label={`View AI summary for ${title}`}
+          aria-label={`View summary for ${title}`}
         >
           View summary <span aria-hidden="true">↗</span>
         </button>
@@ -50,7 +53,7 @@ export default function LinkInsights({
           <div className="link-insight-dialog-header">
             <div className="min-w-0">
               <p className="link-insight-label">
-                AI summary
+                {label}
                 {readingMinutes != null ? ` · ~${readingMinutes} min read` : ""}
               </p>
               <h2 id={headingId}>{title}</h2>
