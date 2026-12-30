@@ -1111,6 +1111,28 @@ describe("enrichment ownership and limits", () => {
     expect(await db.select().from(linkTags)).toHaveLength(0);
   });
 
+  it("does not link a tag the user already has after the lease expires during the call", async () => {
+    const db = getDb(testDb.database);
+    const job = await createJob();
+    await db
+      .insert(tags)
+      .values({ userId: "alice", name: "Web", normalized: "web" });
+    const run = mock(async () => {
+      await db
+        .update(linkEnrichments)
+        .set({ leaseUntil: 0 })
+        .where(eq(linkEnrichments.linkId, job.linkId));
+      return answer("Web");
+    });
+    await processEnrichment(job, {
+      DB: testDb.database,
+      SCRAPE_CONTENT: bucket,
+      AI: { run },
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(linkTags)).toHaveLength(0);
+  });
+
   it("ignores a message that names another user", async () => {
     const job = await createJob();
     const before = await getState(job);
@@ -1170,6 +1192,40 @@ describe("enrichment ownership and limits", () => {
       leaseUntil: null,
       retryAt: Date.UTC(2030, 0, 2) / 1000,
     });
+  });
+
+  it("does not defer a job for the daily limit after another worker takes the lease", async () => {
+    const job = await createJob();
+    await testDb.database
+      .prepare("INSERT INTO ai_daily_usage(day, requests) VALUES (?, 1)")
+      .bind("2030-01-01")
+      .run();
+    const time = Date.UTC(2030, 0, 1, 12);
+    let replaced: Awaited<ReturnType<typeof getState>>;
+    const run = mock(async () => answer());
+    const clock = spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await processEnrichment(job, {
+        DB: testDb.database,
+        SCRAPE_CONTENT: {
+          get: async () => {
+            await getDb(testDb.database)
+              .update(linkEnrichments)
+              .set({ lease: "new-owner", leaseUntil: time / 1000 + 300 })
+              .where(eq(linkEnrichments.linkId, job.linkId));
+            replaced = await getState(job);
+            return { size: 4, text: async () => "Page" };
+          },
+        } as unknown as R2Bucket,
+        AI: { run },
+        AI_DAILY_REQUEST_LIMIT: "1",
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(replaced).toMatchObject({ lease: "new-owner" });
+    expect(await getState(job)).toEqual(replaced);
   });
 
   it("stops waiting for the AI after 240 seconds and schedules a retry", async () => {

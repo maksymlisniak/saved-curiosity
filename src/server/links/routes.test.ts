@@ -581,14 +581,35 @@ describe("failed query logs", () => {
     method: "POST",
     body: JSON.stringify({ url: "https://example.com/private-url" }),
   };
-  for (const [name, path, init] of [
-    ["listing links", "/api/links", {}],
-    ["searching links", "/api/links?q=privatesearch", {}],
-    ["retrying a scrape", "/api/links/1/retry/scrape", { method: "POST" }],
-    ["saving a link", "/api/links", save],
+  for (const [name, table, path, init] of [
+    ["listing links", "link_scrapes", "/api/links", {}],
+    ["searching links", "link_scrapes", "/api/links?q=privatesearch", {}],
+    ["listing tags", "link_tags", "/api/links", {}],
+    ["exporting links", "links", "/api/links/export", {}],
+    [
+      "retrying a scrape",
+      "link_scrapes",
+      "/api/links/1/retry/scrape",
+      { method: "POST" },
+    ],
+    [
+      "retrying an enrichment",
+      "link_enrichments",
+      "/api/links/1/retry/enrichment",
+      { method: "POST" },
+    ],
+    ["saving a link", "link_scrapes", "/api/links", save],
   ] as const) {
     it(`does not log private values when ${name} fails`, async () => {
-      await testDb.database.prepare("DROP TABLE link_scrapes").run();
+      // Tags are only read when the list has a link.
+      await getDb(testDb.database).insert(links).values({
+        id: 1,
+        userId: "private-user",
+        url: "https://example.com/private-url",
+        host: "example.com",
+        title: "Example",
+      });
+      await testDb.database.prepare(`DROP TABLE ${table}`).run();
       const privateApp = new Hono<AppEnv>()
         .use("*", async (c, next) => {
           c.set("userId", "private-user");
@@ -605,7 +626,7 @@ describe("failed query logs", () => {
         expect(response.status).toBe(500);
         const logged = log.mock.calls.flat().map(errorText);
         expect(logged).toHaveLength(1);
-        expect(logged[0]).toContain("no such table: link_scrapes");
+        expect(logged[0]).toContain(`no such table: ${table}`);
         for (const value of ["private-user", "privatesearch", "private-url"])
           expect(logged[0]).not.toContain(value);
       } finally {
