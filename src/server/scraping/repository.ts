@@ -15,7 +15,7 @@ import {
 } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";
 import { links, linkScrapes, scrapeCleanup } from "../db/schema";
-import { ownedBy, type Statement } from "../links/repository";
+import { inAccountBatch, ownedBy, type Statement } from "../links/repository";
 import type { ScrapeJob } from "./service";
 
 const LEASE_SECONDS = 120;
@@ -72,6 +72,23 @@ export function scrapingRepository(database: D1Database) {
           jobExists(eq(linkScrapes.scrapeContentKey, key)),
         ),
       );
+  const scheduleCleanup = (selected: SQL | undefined) =>
+    db
+      .insert(scrapeCleanup)
+      .select(
+        db
+          .select({
+            key: linkScrapes.scrapeContentKey,
+            notBefore: sql<number>`unixepoch()`.as("not_before"),
+          })
+          .from(links)
+          .innerJoin(linkScrapes, eq(linkScrapes.linkId, links.id))
+          .where(and(selected, isNotNull(linkScrapes.scrapeContentKey))),
+      )
+      .onConflictDoUpdate({
+        target: scrapeCleanup.key,
+        set: { notBefore: sql`unixepoch()` },
+      });
   const isDispatchDue = (timestamp: number) =>
     or(
       isNull(linkScrapes.recoveryNextAt),
@@ -89,28 +106,13 @@ export function scrapingRepository(database: D1Database) {
     },
     /** Schedules the content of a link for deletion. Run it before the link is deleted. */
     cleanupStatement(linkId: number, userId: string): Statement {
-      return db
-        .insert(scrapeCleanup)
-        .select(
-          db
-            .select({
-              key: linkScrapes.scrapeContentKey,
-              notBefore: sql<number>`unixepoch()`.as("not_before"),
-            })
-            .from(links)
-            .innerJoin(linkScrapes, eq(linkScrapes.linkId, links.id))
-            .where(
-              and(
-                eq(links.id, linkId),
-                eq(links.userId, userId),
-                isNotNull(linkScrapes.scrapeContentKey),
-              ),
-            ),
-        )
-        .onConflictDoUpdate({
-          target: scrapeCleanup.key,
-          set: { notBefore: sql`unixepoch()` },
-        });
+      return scheduleCleanup(
+        and(eq(links.id, linkId), eq(links.userId, userId)),
+      );
+    },
+    /** The same for the next links that are deleted with an account. */
+    accountCleanupStatement(userId: string): Statement {
+      return scheduleCleanup(inAccountBatch(links.id, userId));
     },
     /** True in SQL while this worker owns the job. */
     holdsLease(linkId: number, lease: string): SQL {

@@ -1,6 +1,7 @@
 import { clerkMiddleware, getAuth } from "@clerk/hono";
 import type { D1Database } from "@cloudflare/workers-types";
 import { createMiddleware } from "hono/factory";
+import type { AccountDeletionJob } from "../account/deletion";
 import type { ScrapeJob } from "../scraping";
 import type { EnrichmentJob } from "../enrichment";
 import type { R2Bucket } from "@cloudflare/workers-types";
@@ -8,7 +9,13 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 export type AppEnv = {
   Bindings: {
     DB: D1Database;
-    SCRAPE_QUEUE: { send(job: ScrapeJob): Promise<void> };
+    /** Page preparation, and the deletion of account data. */
+    SCRAPE_QUEUE: {
+      send(job: ScrapeJob | AccountDeletionJob): Promise<void>;
+      sendBatch(
+        messages: { body: AccountDeletionJob; delaySeconds?: number }[],
+      ): Promise<unknown>;
+    };
     ENRICH_QUEUE: { send(job: EnrichmentJob): Promise<void> };
     SCRAPE_CONTENT: R2Bucket;
     AI?: { run(model: string, input: unknown): Promise<unknown> };
@@ -26,6 +33,7 @@ export type AppEnv = {
     CLERK_SECRET_KEY?: string;
     CLERK_PUBLISHABLE_KEY?: string;
     CLERK_JWT_KEY?: string;
+    CLERK_WEBHOOK_SIGNING_SECRET?: string;
     /** The only site origin whose sessions are accepted; unset in development. */
     CLERK_AUTHORIZED_ORIGIN?: string;
   };

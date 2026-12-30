@@ -3,4 +3,8 @@ export {
   recoverPendingEnrichments as recover,
   retryEnrichment as retry,
 } from "./dispatch";
-export { processEnrichment as process, type EnrichmentJob } from "./service";
+export {
+  processEnrichment as process,
+  removeUserTags as removeTags,
+  type EnrichmentJob,
+} from "./service";

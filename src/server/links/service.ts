@@ -67,5 +67,12 @@ export function createLinksService(database: D1Database, userId: string) {
     async delete(id: number) {
       return links.remove(id, userId, scrapes.cleanupStatement(id, userId));
     },
+    /** For a deleted account. Returns whether more links may remain. */
+    async deleteBatch() {
+      return links.removeAccountBatch(
+        userId,
+        scrapes.accountCleanupStatement(userId),
+      );
+    },
   };
 }

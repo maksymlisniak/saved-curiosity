@@ -26,10 +26,15 @@ export type Statement = BatchItem<"sqlite">;
 type LinkDetails = Pick<Link, "title" | "description" | "image">;
 
 const EXPORT_ROWS = 10_001;
+const ACCOUNT_BATCH_LINKS = 100;
 
 /** Columns are named in full, so this works in an update of either job table. */
 export const ownedBy = (linkId: AnyColumn, userId: string): SQL =>
   sql`exists (select 1 from ${links} where ${links.id} = ${linkId} and ${links.userId} = ${userId})`;
+
+/** The next links to delete with an account. The statements of one transaction get the same ones. */
+export const inAccountBatch = (linkId: AnyColumn, userId: string): SQL =>
+  sql`${linkId} in (select ${links.id} from ${links} where ${links.userId} = ${userId} order by ${links.createdAt}, ${links.id} limit ${ACCOUNT_BATCH_LINKS})`;
 
 export function linksRepository(database: D1Database) {
   const db = getDb(database);
@@ -146,6 +151,22 @@ export function linksRepository(database: D1Database) {
         ]),
       );
       return deleted.length > 0;
+    },
+    /** Deletes the next links of an account, as `remove` does. Returns whether more may remain. */
+    async removeAccountBatch(
+      userId: string,
+      cleanupStatement: Statement,
+    ): Promise<boolean> {
+      const [, deleted] = await withD1Errors(
+        db.batch([
+          cleanupStatement,
+          db
+            .delete(links)
+            .where(inAccountBatch(links.id, userId))
+            .returning({ id: links.id }),
+        ]),
+      );
+      return deleted.length === ACCOUNT_BATCH_LINKS;
     },
     detailsStatement(
       id: number,
