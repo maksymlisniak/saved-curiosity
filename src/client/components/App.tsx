@@ -1,8 +1,8 @@
 import { ClerkProvider, Show, UserButton, useAuth } from "@clerk/react";
 import LinkShelf from "./LinkShelf";
-import Welcome from "./Welcome";
+import SignInRequests from "./SignInRequests";
 import { createPortal } from "react-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "./useTheme";
 import ExportData from "./ExportData";
@@ -23,21 +23,29 @@ const AuthContent = () => {
     const timer = setTimeout(() => setSlow(true), 15000);
     return () => clearTimeout(timer);
   }, [isLoaded]);
-  useEffect(() => {
-    if (isLoaded) document.getElementById("user-menu-placeholder")?.remove();
-    const standaloneTheme = document.getElementById("standalone-theme");
-    if (standaloneTheme)
-      standaloneTheme.hidden = !isLoaded || Boolean(isSignedIn);
-    return () => {
-      if (standaloneTheme) standaloneTheme.hidden = true;
-    };
+  // The page guesses this from a cookie before Clerk loads. This is the answer.
+  const wasSignedOut = useRef(false);
+  useLayoutEffect(() => {
+    if (!isLoaded) return;
+    document.documentElement.dataset.session = isSignedIn
+      ? "signed-in"
+      : "signed-out";
+    document.getElementById("user-menu-placeholder")?.remove();
+    if (isSignedIn && wasSignedOut.current) window.scrollTo(0, 0);
+    wasSignedOut.current = !isSignedIn;
   }, [isLoaded, isSignedIn]);
   if (!isLoaded)
     return (
-      <div role="status" aria-label="Loading Saved Curiosity">
-        <div className="library" aria-hidden="true" />
+      <>
+        <div
+          className="session-loading"
+          role="status"
+          aria-label="Loading Saved Curiosity"
+        >
+          <div className="library" aria-hidden="true" />
+        </div>
         {slow && (
-          <div className="px-5 pb-5">
+          <div className="session-slow" role="alert">
             <p>
               Sign-in is taking longer than expected. Check your connection and
               try reloading.
@@ -51,7 +59,7 @@ const AuthContent = () => {
             </button>
           </div>
         )}
-      </div>
+      </>
     );
   return (
     <>
@@ -106,7 +114,7 @@ const AuthContent = () => {
         <AuthenticatedShelf />
       </Show>
       <Show when="signed-out">
-        <Welcome />
+        <SignInRequests />
       </Show>
     </>
   );

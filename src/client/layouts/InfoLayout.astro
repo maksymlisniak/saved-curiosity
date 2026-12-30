@@ -9,7 +9,7 @@ interface Props {
 const { title, description } = Astro.props;
 ---
 
-<Layout title={`${title} · Saved Curiosity`}>
+<Layout title={`${title} · Saved Curiosity`} description={description}>
   <Header showAccount={false} />
   <main class="info-page flex-1">
     <a class="info-back" href="/">

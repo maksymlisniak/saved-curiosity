@@ -1,0 +1,58 @@
+---
+interface Props {
+  variant?: "primary" | "quiet";
+}
+const { variant = "primary" } = Astro.props;
+---
+
+<button type="button" class:list={["sign-in", variant]} data-sign-in>
+  <slot />
+</button>
+
+<style>
+  .sign-in {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 650;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .sign-in:focus-visible {
+    outline: 2px solid var(--color-base-content);
+    outline-offset: 3px;
+  }
+  .primary {
+    min-height: 52px;
+    padding: 0 26px;
+    font-size: 16px;
+    background: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+  .primary:hover {
+    background: color-mix(
+      in srgb,
+      var(--color-primary) 86%,
+      var(--color-base-100)
+    );
+  }
+  .quiet {
+    padding: 0 8px;
+  }
+  @media (max-width: 639px) {
+    .quiet {
+      padding: 0;
+    }
+  }
+  .quiet:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  :global(html[data-sign-in="requested"]) .sign-in {
+    cursor: progress;
+    opacity: 0.7;
+  }
+</style>

@@ -1,0 +1,28 @@
+---
+import { createHash } from "node:crypto";
+
+// Clerk's readable cookie holds 0 when signed out. Its suffix comes from the publishable key,
+// as in getCookieSuffix of @clerk/shared, because another app on this domain can set its own.
+const suffix = createHash("sha1")
+  .update(import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY ?? "")
+  .digest("base64")
+  .replace(/\+/g, "-")
+  .replace(/\//g, "_")
+  .slice(0, 8);
+---
+
+<script is:inline define:vars={{ name: `__client_uat_${suffix}` }}>
+  // Before the first paint: hide the landing page from people who are probably signed in.
+  const signedInAt = document.cookie
+    .split("; ")
+    .find((cookie) => cookie.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+  if (Number(signedInAt) > 0)
+    document.documentElement.dataset.session = "signed-in";
+  // Before React loads: remember a click on a sign-in button. SignInRequests.tsx answers it.
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest?.("[data-sign-in]")) return;
+    document.documentElement.dataset.signIn = "requested";
+    window.dispatchEvent(new Event("sign-in-requested"));
+  });
+</script>

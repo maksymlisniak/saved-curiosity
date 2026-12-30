@@ -1,16 +1,29 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import App from "../components/App";
-import AppLoading from "../components/AppLoading.astro";
 import Footer from "../components/Footer.astro";
 import Header from "../components/Header.astro";
+import Landing from "../components/landing/Landing.astro";
+import SessionGuess from "../components/SessionGuess.astro";
 ---
 
-<Layout>
+<Layout
+  title="Saved Curiosity: save links and find them again"
+  description="Keep the links worth coming back to in your own private library. Pages can get a short summary, and you can search for whatever you remember."
+>
+  <SessionGuess slot="head" />
   <Header />
   <main class="flex-1">
+    <div class="signed-out-only">
+      <Landing />
+    </div>
     <App client:only="react">
-      <AppLoading slot="fallback" />
+      <div
+        slot="fallback"
+        class="library session-loading"
+        role="status"
+        aria-label="Loading Saved Curiosity"
+      ></div>
     </App>
   </main>
   <Footer />

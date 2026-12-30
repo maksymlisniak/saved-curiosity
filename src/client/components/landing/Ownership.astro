@@ -1,0 +1,115 @@
+---
+import { Bookmark } from "lucide-react";
+import { librarySamples } from "./samples";
+---
+
+<section class="landing-section ownership" aria-labelledby="ownership-title">
+  <div>
+    <h2 id="ownership-title">Your links stay yours.</h2>
+    <dl>
+      <div>
+        <dt>Private</dt>
+        <dd>
+          Nobody else using Saved Curiosity can see your library. Our{" "}
+          <a href="/privacy">privacy page</a> says which services help us run
+          it.
+        </dd>
+      </div>
+      <div>
+        <dt>Easy to take with you</dt>
+        <dd>
+          Save a copy of all your links and add them to your browser’s
+          bookmarks.
+        </dd>
+      </div>
+      <div>
+        <dt>Easy to delete</dt>
+        <dd>Remove one link, or your account and everything in it.</dd>
+      </div>
+    </dl>
+  </div>
+  <div class="bookmarks">
+    <p class="landing-caption">
+      The sample library in your bookmarks (an example)
+    </p>
+    <ul>
+      {librarySamples.map((page) => (
+        <li>
+          <Bookmark size={18} aria-hidden="true" />
+          <a href={page.url} target="_blank" rel="noopener noreferrer">
+            {page.title}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>
+
+<style>
+  .ownership {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 40px 80px;
+    align-items: center;
+  }
+  dl {
+    margin-top: 28px;
+  }
+  dl > div {
+    padding: 16px 0;
+    border-top: 1px solid var(--color-base-300);
+  }
+  dt {
+    font-size: 16px;
+    font-weight: 700;
+  }
+  dd {
+    text-wrap: pretty;
+    margin-top: 3px;
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  dd a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  ul {
+    margin-top: 12px;
+    padding: 10px 28px;
+    border-radius: 6px;
+    background: var(--color-base-200);
+  }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  li + li {
+    border-top: 1px solid var(--color-base-300);
+  }
+  li :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+  li a {
+    flex: 1;
+    padding: 18px 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+  li a:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  @media (max-width: 860px) {
+    .ownership {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    ul {
+      padding: 6px 20px;
+    }
+  }
+</style>
