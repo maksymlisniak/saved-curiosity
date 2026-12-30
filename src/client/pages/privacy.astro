@@ -4,107 +4,70 @@ import InfoLayout from "../layouts/InfoLayout.astro";
 
 <InfoLayout
   title="Privacy"
-  description="How Saved Curiosity handles your account and your saved links."
+  description="What we collect, who we share it with, and how you can delete it."
 >
   <section>
-    <h2>Your account</h2>
+    <h2>What we collect</h2>
     <p>
-      Clerk handles sign-in and keeps your account information. In our database,
-      your links are connected to your Clerk user ID.
+      We store your account ID, the links you save, and the page details,
+      summaries, and tags we add to them. We also count your daily AI requests.
+      Other users cannot see your library.
+    </p>
+    <p>
+      Like most websites, ours keeps request logs. They can include your IP
+      address, browser details, and the text you search for.
     </p>
   </section>
   <section>
-    <h2>What we store</h2>
+    <h2>Who we share it with</h2>
+    <p>We use these services to run Saved Curiosity:</p>
+    <ul>
+      <li>
+        <strong>Clerk</strong> handles sign-in and your account details.
+      </li>
+      <li>
+        <strong>Cloudflare</strong> hosts the site and your data, and provides
+        the AI that writes summaries and tags.
+      </li>
+      <li>
+        <strong>Firecrawl</strong> receives the address of each link you save to
+        read the page. It may keep a copy.
+      </li>
+    </ul>
     <p>
-      For each link, our Cloudflare database keeps the URL, the date you saved
-      it, the page title, description, and image address, the AI summary, key
-      points, reading time, and tags, and the status of the background work. The
-      text of the page is kept in private Cloudflare storage. Other users cannot
-      see your library.
-    </p>
-    <p>
-      We also count your AI requests per day to apply the daily limit. We keep
-      all of this until you delete the link or your account, as described below.
-    </p>
-  </section>
-  <section>
-    <h2>How we process it</h2>
-    <p>
-      When you save a link, our server requests the page from its website. It
-      then sends the page address to Firecrawl, which extracts the text. The
-      first 12,000 characters of that text go to Cloudflare Workers AI, which
-      writes the summary, key points, and tags.
-    </p>
-    <p>
-      Firecrawl may keep a copy of the page. Avoid saving links that contain
-      sensitive information or private tokens.
+      Avoid saving links that contain private information. Each service has its
+      own privacy policy.
     </p>
   </section>
   <section>
-    <h2>In your browser</h2>
+    <h2>Cookies and your browser</h2>
     <p>
-      Clerk sets cookies that sign-in needs to work. The theme you choose is
-      saved in your browser’s site storage and is not sent to us.
-    </p>
-    <p>
-      Page images may load directly from the websites you saved, so those
-      websites can see your IP address.
+      Clerk uses cookies to keep you signed in. Your browser also remembers the
+      theme you choose. Images may load directly from the websites you saved, so
+      those websites can see your IP address.
     </p>
   </section>
   <section>
-    <h2>Deleting your links</h2>
+    <h2>Deleting your data</h2>
     <p>
-      You can delete a link from your library at any time. Its details, summary,
-      and status are deleted from our database immediately. The stored page text
-      is scheduled for cleanup, which may take longer. Tag names created for
-      your links stay until you delete your account.
-    </p>
-    <p>You can also export your links as a bookmarks file.</p>
-  </section>
-  <section>
-    <h2>Deleting your account</h2>
-    <p>
-      You can delete your account in your account settings. Clerk then tells us,
-      and we delete your links, page details, summaries, tags, search entries,
-      job status, and daily AI usage counts. This cannot be undone, so export
-      your links first if you want to keep them.
+      You can delete a link from your library, or your whole account in your
+      account settings. Deleting your account removes your links, summaries,
+      tags, and usage counts. It cannot be undone, so export your links first if
+      you want to keep them.
     </p>
     <p>
-      Deletion runs in the background and is not instant. It usually starts
-      within minutes, and a second pass about ten minutes later removes anything
-      saved from a session that was still open. Stored page text is deleted
-      after that by a scheduled task, which can take several hours for a large
-      library. Failed steps are retried, which can take longer.
+      Deletion usually starts within minutes, but some stored content can take
+      several hours to remove. If you delete only a link, its tag names stay
+      until you delete your account.
     </p>
   </section>
   <section>
     <h2>What stays after deletion</h2>
     <p>
-      Cloudflare keeps backups of our database for up to 30 days. Deleted data
-      can remain in those backups until they expire.
-    </p>
-    <p>
-      Cloudflare keeps logs of requests to our site for up to 7 days. They can
-      include the address requested, with any text you searched for, your IP
-      address, and browser details. Our own log entries identify links by number
-      and do not contain your user ID or page content.
-    </p>
-    <p>
-      The total number of AI requests per day stays, but does not show who made
-      them. Records of failed background jobs also stay. They contain a link
-      number, dates, and technical codes, but no URL or user ID.
-    </p>
-    <p>
-      Deleting a link or your account here does not delete what Firecrawl has
-      already received.
-    </p>
-  </section>
-  <section>
-    <h2>Hosting and providers</h2>
-    <p>
-      Cloudflare hosts the site, database, files, background work, and AI model.
-      Clerk provides sign-in. Firecrawl extracts page text. These providers
-      process information under their own privacy policies.
+      Deleted data can remain in backups for up to 30 days, and logs are kept
+      for up to 7 days. We also keep some usage totals and technical records
+      that do not include your account ID or links. We cannot delete what
+      Firecrawl has already received.
     </p>
   </section>
 </InfoLayout>
