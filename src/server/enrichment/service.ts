@@ -14,6 +14,7 @@ import {
   ContentTooLargeError,
   classifyEnrichmentError,
 } from "./errors";
+import { aiBudget } from "../limits";
 import { nextUtcDay, retryDelay } from "../retry";
 
 export type EnrichmentJob = {
@@ -85,21 +86,10 @@ export async function processEnrichment(
     if (object.size > MAX_STORED_CONTENT_BYTES)
       throw new ContentTooLargeError();
     const markdown = await object.text();
-    const configured = env.AI_DAILY_REQUEST_LIMIT;
-    const limit =
-      configured &&
-      /^[1-9]\d*$/.test(configured) &&
-      Number.isSafeInteger(Number(configured))
-        ? Number(configured)
-        : 5;
+    const budget = aiBudget(env);
     const quotaTime = Date.now();
-    const day = new Date(quotaTime).toISOString().slice(0, 10);
     phase = "quota";
-    const reserved = await withD1Errors(
-      db.get<{ requests: number }>(
-        sql`INSERT INTO ai_user_daily_usage (day, user_id, requests) SELECT ${day}, ${job.userId}, 1 WHERE COALESCE((SELECT requests FROM ai_daily_usage WHERE day = ${day}), 0) < ${limit} ON CONFLICT(day, user_id) DO UPDATE SET requests = ai_user_daily_usage.requests + 1 WHERE ai_user_daily_usage.requests < 15 RETURNING requests`,
-      ),
-    );
+    const reserved = await budget.reserve(job.userId, quotaTime);
     if (!reserved) {
       const tomorrow = nextUtcDay(quotaTime);
       const deferred = await withD1Errors(

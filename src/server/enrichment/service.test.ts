@@ -1194,6 +1194,46 @@ describe("enrichment ownership and limits", () => {
     });
   });
 
+  it("uses one clock reading for the day of the budget and the time of the retry", async () => {
+    const job = await createJob();
+    await testDb.database
+      .prepare("INSERT INTO ai_daily_usage(day, requests) VALUES (?, 1)")
+      .bind("2030-01-01")
+      .run();
+    const midnight = Date.UTC(2030, 0, 2);
+    const run = mock(async () => answer());
+    // The first reading after the content is loaded falls before midnight, all later ones after it.
+    let readings: number | undefined;
+    const clock = spyOn(Date, "now").mockImplementation(() =>
+      readings !== undefined && ++readings > 1
+        ? midnight + 1000
+        : midnight - 1000,
+    );
+    try {
+      await processEnrichment(job, {
+        DB: testDb.database,
+        SCRAPE_CONTENT: {
+          get: async () => ({
+            size: 4,
+            text: async () => {
+              readings = 0;
+              return "Page";
+            },
+          }),
+        } as unknown as R2Bucket,
+        AI: { run },
+        AI_DAILY_REQUEST_LIMIT: "1",
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(await getState(job)).toMatchObject({
+      lastError: "local_quota",
+      retryAt: midnight / 1000,
+    });
+  });
+
   it("does not defer a job for the daily limit after another worker takes the lease", async () => {
     const job = await createJob();
     await testDb.database

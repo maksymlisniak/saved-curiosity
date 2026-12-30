@@ -1,15 +1,11 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { and, eq, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";
-import {
-  links,
-  linkScrapes,
-  scrapeCleanup,
-  firecrawlReservations,
-} from "../db/schema";
+import { links, linkScrapes, scrapeCleanup } from "../db/schema";
 import { scrapePage, ScrapeError } from "./firecrawl";
 import type { EnrichmentJob } from "../enrichment/service";
 import { dispatchEnrichment } from "../enrichment/dispatch";
+import { LimitConfigError, pageCapacity } from "../limits";
 import { retryDelay } from "../retry";
 import { errorType, retryDetails } from "../log";
 import { fetchLinkMetadata, LinkFetchError } from "./metadata";
@@ -267,37 +263,16 @@ export async function processScrape(
     phase = "configuration";
     if (!env.FIRECRAWL_API_KEY)
       throw new ScrapeError("configuration_error", false);
-    const parseLimit = (value: string | undefined, fallback: number) => {
-      if (value === undefined) return fallback;
-      if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)))
+    let capacity: ReturnType<typeof pageCapacity>;
+    try {
+      capacity = pageCapacity(env);
+    } catch (error) {
+      if (error instanceof LimitConfigError)
         throw new ScrapeError("configuration_error", false);
-      return Number(value);
-    };
-    const concurrency = parseLimit(env.FIRECRAWL_MAX_CONCURRENCY, 2);
-    const rpm = parseLimit(env.FIRECRAWL_REQUESTS_PER_MINUTE, 10);
+      throw error;
+    }
     phase = "provider_quota";
-    const timestamp = Date.now();
-    await withD1Errors(
-      db
-        .delete(firecrawlReservations)
-        .where(
-          and(
-            lt(firecrawlReservations.startedAt, timestamp - 60000),
-            lt(firecrawlReservations.activeUntil, timestamp),
-          ),
-        )
-        .run(),
-    );
-    const reservation = await withD1Errors(
-      db.get<{
-        id: string;
-      }>(sql`INSERT INTO firecrawl_reservations (id, started_at, active_until)
-      SELECT ${lease}, ${timestamp}, ${timestamp + 120000}
-      WHERE (SELECT count(*) FROM firecrawl_reservations WHERE started_at > ${timestamp - 60000}) < ${rpm}
-      AND (SELECT count(*) FROM firecrawl_reservations WHERE active_until > ${timestamp}) < ${concurrency}
-      RETURNING id`),
-    );
-    if (!reservation) {
+    if (!(await capacity.reserve(lease))) {
       await withD1Errors(
         db
           .update(linkScrapes)
@@ -316,13 +291,7 @@ export async function processScrape(
     try {
       data = await scrapePage(page.finalUrl, env.FIRECRAWL_API_KEY);
     } finally {
-      await withD1Errors(
-        db
-          .update(firecrawlReservations)
-          .set({ activeUntil: Date.now() })
-          .where(eq(firecrawlReservations.id, lease))
-          .run(),
-      );
+      await capacity.release(lease);
     }
     let image = metadataLink.image;
     if (data.metadata?.ogImage) {
