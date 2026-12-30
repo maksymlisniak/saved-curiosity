@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useLinkShelf } from "./useLinkShelf";
 import { Plus } from "lucide-react";
 import EmptyShelf from "./EmptyShelf";
+import LibrarySearch from "./LibrarySearch";
 
 import LinkCarousel, { type LinkCard } from "./LinkCarousel";
 
@@ -101,19 +102,8 @@ const LinkShelf = ({
           <Plus size={18} aria-hidden="true" />
           <span className="library-add-floating-label">Save a new link</span>
         </button>
-        <div className="library-toolbar" role="search">
-          <label htmlFor="search-links" className="sr-only">
-            Search saved links
-          </label>
-          <input
-            id="search-links"
-            type="search"
-            className="input input-bordered w-full library-search"
-            maxLength={200}
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Search your links…"
-          />
+        <div className="library-toolbar">
+          <LibrarySearch value={searchInput} onChange={setSearchInput} />
         </div>
         {hasLoaded && (
           <div className="min-h-6 text-sm text-base-content/60" role="status">

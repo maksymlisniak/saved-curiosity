@@ -518,4 +518,21 @@ describe("LinkShelf", () => {
       true,
     );
   });
+
+  it("keeps the search shortcut away from the open add dialog", async () => {
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    const shortcut = {
+      key: "k",
+      metaKey: /Mac/.test(navigator.userAgent),
+      ctrlKey: !/Mac/.test(navigator.userAgent),
+    };
+    const search = ui.getByRole("searchbox", { name: "Search saved links" });
+    await user.click(ui.getByRole("button", { name: "Save a new link" }));
+    dom.fireEvent.keyDown(dom.document.body, shortcut);
+    expect(dom.document.activeElement === search).toBe(false);
+    await user.click(ui.getByRole("button", { name: "Cancel" }));
+    dom.fireEvent.keyDown(dom.document.body, shortcut);
+    expect(dom.document.activeElement === search).toBe(true);
+  });
 });
