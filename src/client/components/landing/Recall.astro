@@ -1,0 +1,109 @@
+---
+import { searchSample as page } from "./samples";
+
+const remembered = "shortcut";
+const [before, after] = page.summary.split(remembered);
+---
+
+<section class="landing-section" aria-labelledby="recall-title">
+  <h2 id="recall-title">Remember one word, not the title.</h2>
+  <p>
+    Search checks the summaries, key points, and tags too, so any detail that
+    stuck is worth a try. The first few letters are enough.
+  </p>
+  <div class="recall-match">
+    <div class="recall-word">
+      <p class="landing-caption">The word you remember</p>
+      <p>{remembered}</p>
+    </div>
+    <div class="recall-page link-row">
+      <img
+        src={page.image}
+        width="960"
+        height="540"
+        alt=""
+        loading="lazy"
+        decoding="async"
+      />
+      <div>
+        <p class="landing-caption">The page it finds (an example)</p>
+        <h3>
+          <a href={page.url} target="_blank" rel="noopener noreferrer">
+            {page.title}
+          </a>
+        </h3>
+        <p>
+          {before}
+          <mark>{remembered}</mark>
+          {after}
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .recall-match {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 32px 56px;
+    align-items: center;
+    margin-top: 48px;
+  }
+  .recall-word p:last-child {
+    margin-top: 4px;
+    font-size: min(clamp(3.5rem, 7.6vw, 6.5rem), 21vw);
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.055em;
+  }
+  .recall-page {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 28px;
+    align-items: center;
+  }
+  img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    object-position: 80% 50%;
+    border-radius: 6px;
+  }
+  h3 {
+    margin: 6px 0 8px;
+    font-size: 1.3125rem;
+    font-weight: 750;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+  }
+  h3 a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .recall-page p:last-child {
+    font-size: 0.9375rem;
+    line-height: 1.6;
+  }
+  mark {
+    padding: 1px 3px;
+    border-radius: 3px;
+    background: #ffc400;
+    color: #292a27;
+  }
+  @media (max-width: 1000px) {
+    .recall-match {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 560px) {
+    .recall-page {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+    }
+    img {
+      aspect-ratio: 16 / 9;
+    }
+  }
+</style>

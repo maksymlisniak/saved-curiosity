@@ -44,7 +44,7 @@ const ExportData = ({
   return (
     <div className="space-y-4">
       <h2 className="text-lg font-semibold">Export your bookmarks</h2>
-      <p className="text-sm text-base-content/70">
+      <p className="text-sm text-muted">
         Download your saved links as an HTML file that can be imported into a
         browser or bookmark manager.
       </p>

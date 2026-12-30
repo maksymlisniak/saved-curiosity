@@ -1,4 +1,5 @@
 ---
+import SignInButton from "./SignInButton.astro";
 import ThemeSelector from "./ThemeSelector";
 interface Props {
   showAccount?: boolean;
@@ -14,21 +15,19 @@ const { showAccount = true } = Astro.props;
       class="app-header-brand"
       aria-label="Saved Curiosity home"
     >
-      <img
-        src="/favicon.svg"
-        width="32"
-        height="32"
-        alt=""
-        class="h-8 w-8 shrink-0"
-      />
-      <span class="truncate whitespace-nowrap">Saved Curiosity</span>
+      <span class="whitespace-nowrap">Saved Curiosity</span>
     </a>
     <div class="flex shrink-0 items-center gap-2 sm:gap-3">
-      <div id="standalone-theme" hidden={showAccount}>
+      <div class="signed-out-only">
         <ThemeSelector client:load />
       </div>
       {showAccount && (
-        <div class="account-slot relative flex h-10 w-10 items-center justify-center">
+        <div class="signed-out-only">
+          <SignInButton variant="quiet">Sign in</SignInButton>
+        </div>
+      )}
+      {showAccount && (
+        <div class="account-slot signed-in-only relative flex h-10 w-10 items-center justify-center">
           <div
             id="user-menu-placeholder"
             class="skeleton absolute h-8 w-8 rounded-full"
@@ -59,9 +58,3 @@ const { showAccount = true } = Astro.props;
     }
   });
 </script>
-
-<style>
-  .account-slot:not(:has(#user-menu-placeholder)):has(#user-menu:empty) {
-    display: none;
-  }
-</style>

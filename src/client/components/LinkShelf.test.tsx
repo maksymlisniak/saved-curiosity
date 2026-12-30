@@ -112,7 +112,7 @@ describe("LinkShelf", () => {
     );
     expect(ui.getByText("one · two · +1")).toBeTruthy();
     await user.click(
-      ui.getByRole("button", { name: "View AI summary for Link 1" }),
+      ui.getByRole("button", { name: "View summary for Link 1" }),
     );
     const dialog = ui.getByRole("dialog", { name: "Link 1" });
     expect(dom.within(dialog).getByText("First point")).toBeTruthy();
@@ -296,7 +296,7 @@ describe("LinkShelf", () => {
     await user.click(ui.getByRole("button", { name: "Save a new link" }));
     const dialog = ui.getByRole("dialog", { name: "Save a new link" });
     await user.type(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
       "https://example.com/new",
     );
     await user.click(
@@ -437,10 +437,10 @@ describe("LinkShelf", () => {
     await user.click(ui.getByRole("button", { name: "Save a new link" }));
     const dialog = ui.getByRole("dialog", { name: "Save a new link" });
     expect(dom.document.activeElement).toBe(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
     );
     await user.type(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
       "https://example.com/new",
     );
     await user.click(
@@ -467,7 +467,7 @@ describe("LinkShelf", () => {
     await user.click(ui.getByRole("button", { name: "Save a new link" }));
     const dialog = ui.getByRole("dialog", { name: "Save a new link" });
     await user.type(
-      dom.within(dialog).getByLabelText("Link URL"),
+      dom.within(dialog).getByLabelText("Link"),
       "https://example.com/new",
     );
     await user.click(
@@ -517,5 +517,110 @@ describe("LinkShelf", () => {
     expect(requests.some((request) => request.url.includes("page=2"))).toBe(
       true,
     );
+  });
+
+  it("keeps the search shortcut away from the open add dialog", async () => {
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    const shortcut = {
+      key: "k",
+      metaKey: /Mac/.test(navigator.userAgent),
+      ctrlKey: !/Mac/.test(navigator.userAgent),
+    };
+    const search = ui.getByRole("searchbox", { name: "Search saved links" });
+    await user.click(ui.getByRole("button", { name: "Save a new link" }));
+    dom.fireEvent.keyDown(dom.document.body, shortcut);
+    expect(dom.document.activeElement === search).toBe(false);
+    await user.click(ui.getByRole("button", { name: "Cancel" }));
+    dom.fireEvent.keyDown(dom.document.body, shortcut);
+    expect(dom.document.activeElement === search).toBe(true);
+  });
+
+  it("shows which page will be deleted, with its image or the fallback", async () => {
+    links = [{ ...card(1), image: "https://example.com/1.webp" }, card(2)];
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    await user.click(await ui.findByRole("button", { name: "Delete Link 1" }));
+    const dialog = ui.getByRole("dialog", { name: "Delete link?" });
+    expect(dom.within(dialog).getByText("Link 1")).toBeTruthy();
+    expect(dom.within(dialog).getByText("example.com")).toBeTruthy();
+    const image = dialog.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe("https://example.com/1.webp");
+    dom.fireEvent.error(image);
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(dialog.querySelector(".link-preview svg")).toBeTruthy();
+
+    await user.click(
+      dom.within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    await user.click(ui.getByRole("button", { name: "Delete Link 2" }));
+    expect(dom.within(dialog).getByText("Link 2")).toBeTruthy();
+    expect(dialog.querySelector("img")).toBeNull();
+  });
+
+  const hasFocus = (element: Element) => dom.document.activeElement === element;
+
+  it("starts on Cancel, then moves focus to the next card after deleting", async () => {
+    links = [card(1), card(2), card(3)];
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    const remove = async (name: string) => {
+      await user.click(
+        await ui.findByRole("button", { name: `Delete ${name}` }),
+      );
+      const dialog = dom.within(
+        ui.getByRole("dialog", { name: "Delete link?" }),
+      );
+      expect(hasFocus(dialog.getByRole("button", { name: "Cancel" }))).toBe(
+        true,
+      );
+      await user.click(dialog.getByRole("button", { name: "Delete" }));
+      await dom.waitFor(() =>
+        expect(ui.queryByRole("link", { name })).toBeNull(),
+      );
+    };
+    await remove("Link 2");
+    expect(hasFocus(ui.getByRole("link", { name: "Link 3" }))).toBe(true);
+    expect(ui.getAllByText("Deleted “Link 2”.")).toHaveLength(1);
+    await remove("Link 3");
+    expect(hasFocus(ui.getByRole("link", { name: "Link 1" }))).toBe(true);
+    await remove("Link 1");
+    expect(hasFocus(ui.getByRole("button", { name: "Save a new link" }))).toBe(
+      true,
+    );
+  });
+
+  it("ties a save error to the field and announces a later success", async () => {
+    failSave = true;
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    await user.click(ui.getByRole("button", { name: "Save a new link" }));
+    const dialog = dom.within(
+      ui.getByRole("dialog", { name: "Save a new link" }),
+    );
+    const field = dialog.getByLabelText("Link");
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    await user.type(field, "https://example.com/new");
+    await user.click(dialog.getByRole("button", { name: "Save link" }));
+    const error = await dialog.findByRole("alert");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBe(error.id);
+    failSave = false;
+    await user.click(dialog.getByRole("button", { name: "Save link" }));
+    expect(await ui.findByText("Link saved.")).toBeTruthy();
+  });
+
+  it("announces search results", async () => {
+    links = [card(1), card(2)];
+    const ui = dom.render(<LinkShelf getToken={getToken} />);
+    const user = dom.userEvent.setup({ document: dom.document });
+    await ui.findByRole("link", { name: "Link 1" });
+    // The count must come from the new results, not from the list still on screen.
+    links = [card(1)];
+    await user.type(ui.getByRole("searchbox"), "Link");
+    expect(await ui.findByText("1 link found.")).toBeTruthy();
+    links = [];
+    await user.type(ui.getByRole("searchbox"), "x");
+    expect(await ui.findByText("No links found.")).toBeTruthy();
   });
 });

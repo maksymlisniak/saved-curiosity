@@ -24,7 +24,7 @@ const ThemeSelector = () => {
           aria-label={label}
           aria-pressed={theme === value}
           onClick={() => changeTheme(value)}
-          className={`btn btn-circle btn-ghost btn-sm ${theme === value ? "bg-base-100 shadow-sm" : "text-base-content/60"}`}
+          className={`btn btn-circle btn-ghost btn-sm relative after:absolute after:-inset-y-1.5 after:inset-x-0 ${theme === value ? "theme-chosen shadow-sm" : "text-muted"}`}
         >
           <Icon aria-hidden="true" size={16} />
         </button>

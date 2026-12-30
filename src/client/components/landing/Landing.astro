@@ -1,0 +1,32 @@
+---
+import SignInButton from "../SignInButton.astro";
+import SampleLibrary from "./SampleLibrary";
+import SavedPage from "./SavedPage.astro";
+import Recall from "./Recall.astro";
+import Ownership from "./Ownership.astro";
+import "./landing.css";
+---
+
+<div class="landing">
+  <section class="landing-hero" aria-labelledby="landing-title">
+    <h1 id="landing-title">Save a link. Find it by what it was about.</h1>
+    <div class="landing-pitch">
+      <p>
+        Every page you save can get a short summary and a few key points. Later,
+        search for whatever stuck with you, even if it isn’t the title.
+      </p>
+      <div class="landing-start">
+        <SignInButton>Start your library</SignInButton>
+        <span>You need an account to save links.</span>
+      </div>
+    </div>
+  </section>
+  <SampleLibrary client:load />
+  <SavedPage />
+  <Recall />
+  <Ownership />
+  <section class="landing-close" aria-labelledby="close-title">
+    <h2 id="close-title">Start with the tab you’ve had open all week.</h2>
+    <SignInButton>Start your library</SignInButton>
+  </section>
+</div>

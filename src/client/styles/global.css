@@ -1,57 +1,102 @@
 @import "tailwindcss";
 @plugin "daisyui" {
-  themes:
-    bumblebee --default,
-    dark --prefersdark;
+  themes: false;
 }
-
-[data-theme="dark"] {
-  --color-base-100: #202124;
-  --color-base-200: #191a1d;
-  --color-base-300: #303136;
-  --color-base-content: #f1f0eb;
-  --color-primary: #ffc400;
-  --color-primary-content: #3a2b00;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --color-base-100: #202124;
-    --color-base-200: #191a1d;
-    --color-base-300: #303136;
-    --color-base-content: #f1f0eb;
-    --color-primary: #ffc400;
-    --color-primary-content: #3a2b00;
-  }
-}
-
-:root,
-[data-theme="bumblebee"] {
+/* Each theme is defined once. daisyUI applies "dark" both when it is chosen and when the system asks for it. */
+@plugin "daisyui/theme" {
+  name: "bumblebee";
+  default: true;
   --color-base-100: #fffefa;
   --color-base-200: #f5f4ef;
   --color-base-300: #e8e7e1;
   --color-base-content: #292a27;
   --color-primary: #373b36;
   --color-primary-content: #fffefa;
+  --color-error: #b3261e;
+  --color-error-content: #ffffff;
+  --add-button: var(--color-base-100);
+  --add-button-hover: var(--color-base-200);
+  --add-button-content: var(--color-base-content);
 }
-[data-theme="dark"] {
+@plugin "daisyui/theme" {
+  name: "dark";
+  prefersdark: true;
   --color-base-100: #222321;
   --color-base-200: #191a19;
   --color-base-300: #373a36;
   --color-base-content: #e8e8e1;
   --color-primary: #e5e6dd;
   --color-primary-content: #20221f;
+  --add-button: var(--color-primary);
+  --add-button-hover: color-mix(in srgb, var(--color-primary) 88%, black);
+  --add-button-content: var(--color-primary-content);
+}
+/* Contrast on every surface, in both themes: "muted" is at least 4.5:1 for text, "control" at least 3:1 for field borders. */
+@theme static {
+  --color-muted: color-mix(in srgb, var(--color-base-content) 74%, transparent);
+  --color-control: color-mix(
+    in srgb,
+    var(--color-base-content) 62%,
+    transparent
+  );
+}
+
+html:has(.library-add-floating) {
+  /* Keyboard focus scrolls clear of the floating button. */
+  scroll-padding-bottom: 96px;
+}
+.input {
+  border-color: var(--color-control);
+}
+.input::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
+}
+.skip-link {
+  position: absolute;
+  border: 1px solid transparent;
+  top: 8px;
+  left: 8px;
+  z-index: 30;
+  padding: 12px 18px;
+  border-radius: 6px;
+  background: var(--color-primary);
+  color: var(--color-primary-content);
+  font-weight: 650;
+}
+.skip-link:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.skip-link:focus-visible {
+  outline: 2px solid var(--color-base-content);
+  outline-offset: 2px;
+}
+main:focus {
+  outline: none;
+}
+.theme-chosen {
+  border-color: var(--color-control);
+  background: var(--color-base-100);
+}
+@media (forced-colors: active) {
+  .theme-chosen {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 body {
   background: var(--color-base-100);
   color: var(--color-base-content);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .app-header {
   border-bottom: 1px solid
     color-mix(in srgb, var(--color-base-content) 18%, transparent);
 }
 .app-header-inner {
+  flex-wrap: wrap;
   max-width: 1440px;
   min-height: 72px;
   margin: 0 auto;
@@ -64,9 +109,9 @@ body {
 .app-header-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  min-height: 44px;
   min-width: 0;
-  font-size: 19px;
+  font-size: 1.1875rem;
   font-weight: 800;
   letter-spacing: -0.035em;
   text-decoration: none;
@@ -105,7 +150,7 @@ body {
   font-weight: 700;
 }
 .shelf-account-email {
-  color: color-mix(in srgb, var(--color-base-content) 65%, transparent);
+  color: var(--color-muted);
 }
 .shelf-account-actions {
   border-top: 1px solid var(--color-base-300);
@@ -117,7 +162,7 @@ body {
   border: 0 !important;
   border-radius: 9px;
   color: var(--color-base-content);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 .shelf-account-action:hover,
@@ -129,7 +174,7 @@ body {
   outline-offset: -2px;
 }
 .shelf-account-icon {
-  color: color-mix(in srgb, var(--color-base-content) 72%, transparent);
+  color: var(--color-muted);
 }
 .shelf-account-footer {
   background: var(--color-base-200);
@@ -149,46 +194,34 @@ body {
   margin-bottom: 30px;
 }
 .library-heading h1 {
-  font-size: 26px;
-  line-height: 1.2;
-  font-weight: 650;
-  letter-spacing: -0.025em;
+  font-size: 2.375rem;
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  word-spacing: 0.07em;
 }
 .library-path {
-  font-size: 12px;
-  color: color-mix(in srgb, var(--color-base-content) 65%, transparent);
-  margin-bottom: 16px;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+  margin-bottom: 10px;
 }
 .library-subtitle {
-  margin-top: 7px;
-  color: color-mix(in srgb, var(--color-base-content) 70%, transparent);
+  margin-top: 8px;
+  font-size: 1rem;
+  color: var(--color-muted);
 }
 .library-add-floating {
   position: fixed;
   right: max(24px, env(safe-area-inset-right));
   bottom: max(24px, env(safe-area-inset-bottom), var(--footer-offset, 0px));
   z-index: 10;
-  background: var(--color-base-100);
-  color: var(--color-base-content);
-  border: 1px solid
-    color-mix(in srgb, var(--color-base-content) 35%, transparent);
+  background: var(--add-button);
+  color: var(--add-button-content);
+  border: 1px solid var(--color-control);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
 }
 .library-add-floating:hover {
-  background: var(--color-base-200);
-}
-[data-theme="dark"] .library-add-floating {
-  background: var(--color-primary);
-  color: var(--color-primary-content);
-}
-[data-theme="dark"] .library-add-floating:hover {
-  filter: brightness(0.9);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .library-add-floating {
-    background: var(--color-primary);
-    color: var(--color-primary-content);
-  }
+  background: var(--add-button-hover);
 }
 .library-toolbar {
   border-bottom: 1px solid var(--color-base-300);
@@ -196,10 +229,42 @@ body {
   margin-bottom: 20px;
 }
 .library-search {
-  max-width: 340px;
+  position: relative;
+  max-width: 640px;
+}
+.library-search .input {
+  width: 100%;
+  height: 3.25rem;
+  padding: 0 16px 0 48px;
   background: var(--color-base-200);
-  border-color: transparent;
-  height: 38px;
+  font-size: 1rem;
+}
+.library-search > svg,
+.library-search kbd {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--color-muted);
+}
+.library-search > svg {
+  left: 16px;
+}
+.library-search kbd {
+  right: 14px;
+  padding: 3px 8px;
+  border: 1px solid var(--color-base-300);
+  border-radius: 5px;
+  background: var(--color-base-100);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+@media (hover: none), (pointer: coarse) {
+  .library-search kbd {
+    display: none;
+  }
 }
 .link-grid {
   display: grid;
@@ -210,6 +275,7 @@ body {
   min-width: 0;
 }
 .link-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--color-base-300);
@@ -227,6 +293,63 @@ body {
   justify-content: center;
   overflow: hidden;
 }
+/* Full width at the top of the dialog. The color shows until the image loads. */
+.add-link-image {
+  width: calc(100% + 48px);
+  max-width: none;
+  height: auto;
+  aspect-ratio: 1040 / 341;
+  margin: -24px -24px 20px;
+  object-fit: cover;
+  background: #025147;
+}
+/* A phone keyboard covers the lower half of the page, so the field and buttons stay near the top. */
+@media (max-width: 640px) {
+  .add-link-dialog {
+    align-items: start;
+  }
+  .add-link-dialog .modal-box {
+    margin-top: 12px;
+  }
+  .add-link-image {
+    height: 76px;
+    aspect-ratio: auto;
+    margin-bottom: 16px;
+  }
+}
+@media (max-height: 480px) {
+  .add-link-image {
+    display: none;
+  }
+}
+.delete-link-page {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+.delete-link-page .link-preview {
+  width: 144px;
+  border-radius: 6px;
+}
+.delete-link-page > div {
+  min-width: 0;
+}
+.delete-link-title {
+  margin-bottom: 3px;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--color-base-content);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .delete-link-page .link-preview {
+    width: 112px;
+  }
+}
 .link-card-body {
   display: flex;
   flex: 1;
@@ -235,19 +358,92 @@ body {
   padding: 15px;
 }
 .link-card-title {
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 650;
   line-height: 1.4;
 }
 .link-card-body > p {
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
 }
+/* The title's link covers the whole card. Its containing block is the card, so the title's line clamp does not cut it. */
+.link-card-title a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.link-card-title a:focus-visible {
+  outline: none;
+}
+.link-card:has(.link-card-title a:focus-visible) {
+  outline: 2px solid var(--color-base-content);
+  outline-offset: 2px;
+}
+/* Only the link's own hover counts, not a hover over the buttons or the summary dialog inside the card. */
+.link-card:has(.link-card-title a:hover) {
+  border-color: color-mix(in srgb, var(--color-base-content) 45%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .link-card {
+    transition: border-color 0.15s;
+  }
+  .link-preview img {
+    transition: scale 0.25s ease-out;
+  }
+  .link-card:has(.link-card-title a:hover) .link-preview img {
+    scale: 1.025;
+  }
+}
+/* The buttons sit above the card's link, with a margin around them where a near miss does nothing. */
+/* Always present, so that screen readers notice its text. */
+.link-share-message:empty {
+  margin-top: -8px;
+}
 .link-actions {
+  position: relative;
+  z-index: 1;
+  align-self: flex-end;
   display: flex;
-  justify-content: flex-end;
   gap: 3px;
-  margin-top: auto;
+  margin: auto -8px -8px 0;
+  padding: 8px;
+}
+.link-insight-open {
+  position: relative;
+  z-index: 1;
+}
+.link-insight-open::after {
+  content: "";
+  position: absolute;
+  inset: -6px -12px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .link-insight-open,
+  .link-insight-source,
+  .site-footer-nav a,
+  .site-footer-brand,
+  .info-back,
+  .btn-sm:not(.btn-circle) {
+    min-height: 44px;
+  }
+  .site-footer-nav a,
+  .site-footer-brand,
+  .info-back {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+  }
+  .link-insight-dialog-header .btn {
+    width: 44px;
+    height: 44px;
+  }
+  .link-insight-open::after {
+    inset: 0 -12px;
+  }
+  .link-actions .btn {
+    width: 44px;
+    height: 44px;
+  }
 }
 @media (max-width: 640px) {
   .library {
@@ -260,31 +456,40 @@ body {
   .link-card-body {
     padding: 12px;
   }
+  .library-heading h1 {
+    font-size: 2rem;
+  }
   .library-subtitle {
-    font-size: 12px;
+    font-size: 0.875rem;
   }
   .library-add-floating {
     right: max(16px, env(safe-area-inset-right));
     bottom: max(16px, env(safe-area-inset-bottom), var(--footer-offset, 0px));
   }
 }
-.welcome-content {
-  max-width: 500px;
-  padding: 48px 0;
+/* data-session on <html> is "signed-in", "signed-out" or not set. SessionGuess.astro sets it first; App.tsx corrects it. */
+html[data-session="signed-in"] .signed-out-only,
+html:not([data-session="signed-in"]) .signed-in-only,
+html:not([data-session="signed-in"]) .session-loading {
+  display: none;
 }
-.welcome-content h1 {
-  font-size: clamp(26px, 4vw, 36px);
-  line-height: 1.15;
-  font-weight: 650;
-  letter-spacing: -0.025em;
+.session-slow {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 20;
+  width: min(420px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  padding: 16px;
+  border: 1px solid var(--color-base-300);
+  border-radius: 6px;
+  background: var(--color-base-100);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
 }
-.welcome-content > p:not(.library-path) {
-  margin: 18px 0 24px;
-  line-height: 1.65;
-  color: color-mix(in srgb, var(--color-base-content) 70%, transparent);
-}
-.welcome-content .welcome-note {
-  font-size: 12px;
+/* The landing page is fully readable without Clerk, so only someone waiting for it is told. */
+html:not([data-session="signed-in"]):not([data-sign-in="requested"])
+  .session-slow {
+  display: none;
 }
 
 .link-card-description,
@@ -302,26 +507,27 @@ body {
   min-width: 0;
 }
 .link-insight-label {
-  color: color-mix(in oklab, var(--color-base-content) 58%, transparent);
-  font-size: 11px;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
   font-weight: 650;
   letter-spacing: 0.02em;
 }
 .link-insight-excerpt {
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
-  color: color-mix(in oklab, var(--color-base-content) 78%, transparent);
+  color: var(--color-muted);
 }
 .link-insight-tags {
-  font-size: 12px;
-  color: color-mix(in oklab, var(--color-base-content) 55%, transparent);
+  font-size: 0.75rem;
+  color: var(--color-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .link-insight-open {
   justify-self: start;
-  font-size: 12px;
+  min-height: 24px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--color-base-content);
   text-decoration: underline;
@@ -359,7 +565,7 @@ body {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 650;
   line-height: 1.4;
   margin-top: 5px;
@@ -369,7 +575,7 @@ body {
   align-items: center;
   gap: 5px;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -380,15 +586,19 @@ body {
   overscroll-behavior: contain;
   padding: 0 24px 24px;
 }
+.link-insight-dialog-content:focus-visible {
+  outline: 2px solid var(--color-base-content);
+  outline-offset: -4px;
+}
 .link-insight-dialog section {
   margin-top: 24px;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.65;
 }
 .link-insight-dialog section h3 {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 650;
-  color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+  color: var(--color-muted);
   margin-bottom: 8px;
 }
 .link-insight-dialog ul {
@@ -407,7 +617,7 @@ body {
   border: 1px solid var(--color-base-300);
   border-radius: 4px;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 @media (max-width: 480px) {
   .link-grid {
@@ -419,7 +629,7 @@ body {
   }
   .link-insight-dialog-header h2 {
     -webkit-line-clamp: 1;
-    font-size: 15px;
+    font-size: 0.9375rem;
     margin-top: 3px;
   }
   .link-insight-source {
@@ -451,7 +661,7 @@ body {
 }
 .site-footer-brand {
   display: inline-block;
-  font-size: 21px;
+  font-size: 1.3125rem;
   line-height: 1.2;
   font-weight: 800;
   letter-spacing: -0.035em;
@@ -459,20 +669,20 @@ body {
 }
 .site-footer-description {
   margin-top: 8px;
-  font-size: 14px;
-  color: color-mix(in srgb, var(--color-base-content) 75%, transparent);
+  font-size: 0.875rem;
+  color: var(--color-muted);
 }
 .site-footer-credit {
   margin-top: 16px;
-  font-size: 12px;
-  color: color-mix(in srgb, var(--color-base-content) 65%, transparent);
+  font-size: 0.75rem;
+  color: var(--color-muted);
 }
 .site-footer-nav {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px 24px;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 .site-footer-nav a,
@@ -488,6 +698,10 @@ body {
 @media (max-width: 639px) {
   .app-header-inner {
     padding-inline: 20px;
+    gap: 10px;
+  }
+  .app-header-brand {
+    font-size: 1.0625rem;
   }
   .site-footer-inner {
     padding: 40px 20px;
@@ -502,33 +716,33 @@ body {
   padding: 64px 24px 96px;
 }
 .info-back {
-  font-size: 13px;
-  color: color-mix(in srgb, var(--color-base-content) 65%, transparent);
+  font-size: 0.8125rem;
+  color: var(--color-muted);
 }
 .info-page h1 {
   margin-top: 32px;
-  font-size: 32px;
+  font-size: 2rem;
   font-weight: 650;
   letter-spacing: -0.025em;
 }
 .info-intro {
   margin-top: 10px;
-  font-size: 15px;
-  color: color-mix(in srgb, var(--color-base-content) 70%, transparent);
+  font-size: 0.9375rem;
+  color: var(--color-muted);
 }
 .info-content section {
   margin-top: 36px;
 }
 .info-content h2 {
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 650;
 }
 .info-content p,
 .info-content li {
   margin-top: 10px;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.75;
-  color: color-mix(in srgb, var(--color-base-content) 80%, transparent);
+  color: var(--color-muted);
 }
 .info-content ul {
   padding-left: 20px;

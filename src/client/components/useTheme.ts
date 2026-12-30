@@ -12,8 +12,10 @@ function savedTheme(): Theme {
 }
 
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(savedTheme);
+  const [theme, setTheme] = useState<Theme>("system");
   useEffect(() => {
+    // Read after hydration, because the server cannot know the saved theme.
+    setTheme(savedTheme());
     const sync = (event: Event) =>
       setTheme((event as CustomEvent<Theme>).detail);
     window.addEventListener("linkshelf-theme-change", sync);
