@@ -1,9 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import {
-  MAX_SCRAPE_RESPONSE_BYTES,
-  scrapePage,
-  ScrapeError,
-} from "./firecrawl";
+import { MAX_SCRAPE_RESPONSE_BYTES, scrapePage, PageError } from "./firecrawl";
 
 describe("Firecrawl adapter", () => {
   it("rejects an oversized streamed response even without a content length", async () => {
@@ -106,7 +102,7 @@ describe("Firecrawl adapter", () => {
       );
       throw new Error("expected failure");
     } catch (error) {
-      expect(error).toBeInstanceOf(ScrapeError);
+      expect(error).toBeInstanceOf(PageError);
       expect(error).toMatchObject({
         reason: "request_failed",
         retryable: true,

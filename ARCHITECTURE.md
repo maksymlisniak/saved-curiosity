@@ -41,7 +41,7 @@ An arrow from a queue or cron to the Worker means another invocation of **the sa
 | D1 | SQLite database for links, results, statuses, counters, and operational records. | [`src/server/db/schema.ts`](./src/server/db/schema.ts) |
 | Cloudflare Queues | Delivers background page preparation and AI jobs. | [`wrangler.jsonc`](./wrangler.jsonc) |
 | R2 | Stores the Markdown content fetched from pages. | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts) |
-| Firecrawl | Fetches and converts external page content to Markdown. | [`src/server/scraping/firecrawl.ts`](./src/server/scraping/firecrawl.ts) |
+| Firecrawl | Fetches and converts external page content to Markdown. | [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) |
 | Workers AI | Generates summaries, key points, and tags from page text. | [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 
 **Environment distinction:** production has separate D1, R2, and queues. A Cloudflare `production` environment does not by itself mean Clerk uses a Production instance: the current configuration contains a Clerk Development publishable key. Secrets and actual service settings must be checked separately.
@@ -106,7 +106,7 @@ Code: [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server
 
 Currently, the direct metadata request runs **before** Firecrawl. Certain failures in that request prevent the Firecrawl step, even if Firecrawl could have reached the page. The saved link remains in the library.
 
-Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts).
+Code: [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts), [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) (the Firecrawl call).
 
 ### Step 3: AI enrichment
 
@@ -201,7 +201,7 @@ The working directory, GitHub `main`, and deployed Worker can contain different 
 | --- | --- |
 | Which HTTP routes and background handlers exist? | [`src/server/index.ts`](./src/server/index.ts) |
 | How is a link saved or deleted? | [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts) |
-| Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts) |
+| Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/errors.ts`](./src/server/scraping/errors.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts), [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) |
 | Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts), [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 | Where are job states, timers, and fields defined? | [`src/server/db/schema.ts`](./src/server/db/schema.ts), [`src/server/retry.ts`](./src/server/retry.ts) |
 | What happens to lost or problematic jobs? | [`src/server/background/`](./src/server/background/), [`src/server/admin/issues.ts`](./src/server/admin/issues.ts) |

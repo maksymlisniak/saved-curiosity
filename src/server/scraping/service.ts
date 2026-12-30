@@ -2,10 +2,11 @@ import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { and, eq, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";
 import { links, linkScrapes, scrapeCleanup } from "../db/schema";
-import { scrapePage, ScrapeError } from "./firecrawl";
+import { classifyScrapeError, ScrapeError, type ScrapePhase } from "./errors";
 import type { EnrichmentJob } from "../enrichment/service";
 import { dispatchEnrichment } from "../enrichment/dispatch";
 import { LimitConfigError, pageCapacity } from "../limits";
+import { createProviders, type PageContent } from "../providers";
 import { retryDelay } from "../retry";
 import { errorType, retryDetails } from "../log";
 import { fetchLinkMetadata, LinkFetchError } from "./metadata";
@@ -208,7 +209,7 @@ export async function processScrape(
     eq(linkScrapes.scrapeLease, lease),
   );
   const contentKey = `${job.key}/${lease}`;
-  let phase = "load_link";
+  let phase: ScrapePhase = "load_link";
   try {
     const link = await withD1Errors(
       db
@@ -261,8 +262,8 @@ export async function processScrape(
     };
 
     phase = "configuration";
-    if (!env.FIRECRAWL_API_KEY)
-      throw new ScrapeError("configuration_error", false);
+    const { pages } = createProviders(env);
+    if (!pages.configured) throw new ScrapeError("configuration_error", false);
     let capacity: ReturnType<typeof pageCapacity>;
     try {
       capacity = pageCapacity(env);
@@ -287,16 +288,16 @@ export async function processScrape(
       return;
     }
     phase = "provider_request";
-    let data: Awaited<ReturnType<typeof scrapePage>>;
+    let content: PageContent;
     try {
-      data = await scrapePage(page.finalUrl, env.FIRECRAWL_API_KEY);
+      content = await pages.scrape(page.finalUrl);
     } finally {
       await capacity.release(lease);
     }
     let image = metadataLink.image;
-    if (data.metadata?.ogImage) {
+    if (content.image) {
       try {
-        const candidate = new URL(data.metadata.ogImage, page.finalUrl);
+        const candidate = new URL(content.image, page.finalUrl);
         if (
           (candidate.protocol === "https:" || candidate.protocol === "http:") &&
           !candidate.username &&
@@ -314,7 +315,7 @@ export async function processScrape(
         .values({ key: contentKey, notBefore: now() + CLEANUP_DELAY_SECONDS })
         .run(),
     );
-    await env.SCRAPE_CONTENT.put(contentKey, data.markdown, {
+    await env.SCRAPE_CONTENT.put(contentKey, content.markdown, {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
     });
     const completed = sql`exists (select 1 from ${linkScrapes} where ${linkScrapes.linkId} = ${links.id} and ${linkScrapes.scrapeContentKey} = ${contentKey})`;
@@ -336,9 +337,9 @@ export async function processScrape(
         db
           .update(links)
           .set({
-            title: data.metadata?.title?.trim() || metadataLink.title,
+            title: content.title?.trim() || metadataLink.title,
             description:
-              data.metadata?.description?.trim() || metadataLink.description,
+              content.description?.trim() || metadataLink.description,
             image,
           })
           .where(
@@ -365,18 +366,16 @@ export async function processScrape(
       contentKey,
     });
   } catch (error) {
-    const reason =
-      error instanceof ScrapeError ? error.reason : "internal_error";
+    const failure = classifyScrapeError(error, phase);
+    const { retryable } = failure;
     const attempts = scrape.scrapeAttempts + 1;
-    const retryable = !(error instanceof ScrapeError && !error.retryable);
     const delay = Math.max(
       retryDelay(scrape.scrapeAttempts),
-      error instanceof ScrapeError ? (error.retryAfterSeconds ?? 0) : 0,
+      failure.retryAfterSeconds ?? 0,
     );
-    const code =
-      error instanceof ScrapeError && error.status
-        ? `${reason}:${error.status}`
-        : reason;
+    const code = failure.status
+      ? `${failure.reason}:${failure.status}`
+      : failure.reason;
     const retryAt = retryable ? now() + delay : null;
     const updated = await withD1Errors(
       db
@@ -393,46 +392,15 @@ export async function processScrape(
         .returning({ linkId: linkScrapes.linkId })
         .all(),
     );
-    const message =
-      reason === "unsafe_redirect"
-        ? "The page redirected to a non-public URL."
-        : reason === "response_too_large"
-          ? "The provider response exceeded the processing size limit."
-          : reason === "metadata_page_not_found"
-            ? "The target page was not found or is gone."
-            : reason === "metadata_fetch_failed"
-              ? "Fetching page metadata or following redirects failed."
-              : reason === "configuration_error"
-                ? "Firecrawl credentials or request limits are not configured correctly."
-                : reason === "page_not_found"
-                  ? "The target page was not found or is gone."
-                  : reason === "page_unavailable"
-                    ? "The target page returned an error status."
-                    : reason === "invalid_response"
-                      ? "Firecrawl returned a response that did not match the expected structure."
-                      : reason === "request_failed"
-                        ? "The Firecrawl request failed or returned an error status."
-                        : phase === "content_storage"
-                          ? "Saving scraped content or its cleanup record failed."
-                          : phase === "persistence"
-                            ? "Saving the scrape result failed."
-                            : phase === "enrichment_dispatch"
-                              ? "The scrape completed but preparing AI enrichment failed."
-                              : "Scrape processing failed for an unclassified reason.";
     console.error({
       event: "scrape_processing_failed",
-      message,
+      message: failure.message,
       linkId: job.linkId,
       phase,
-      reason,
+      reason: failure.reason,
       errorType: errorType(error),
-      statusSource:
-        error instanceof ScrapeError && error.status
-          ? reason === "page_not_found" || reason === "page_unavailable"
-            ? "target_page"
-            : "firecrawl"
-          : undefined,
-      httpStatus: error instanceof ScrapeError ? error.status : undefined,
+      statusSource: failure.statusSource,
+      httpStatus: failure.status,
       ...retryDetails(retryable, delay, retryAt, attempts, null),
       nextAction: !updated.length
         ? "Task state was not updated because the lease was lost, the task completed, or the task was removed."
