@@ -12,6 +12,7 @@ import {
   notExists,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { getDb, withD1Errors } from "../db/db";
@@ -30,6 +31,7 @@ type Job = Omit<EnrichmentJob, "kind">;
 type Result = Awaited<ReturnType<typeof generateEnrichment>>;
 
 const LEASE_SECONDS = 300;
+const ACCOUNT_BATCH_TAGS = 100;
 
 /** The old policy stopped after five attempts. These codes were certainly temporary under it. */
 const TEMPORARY_ERRORS = [
@@ -161,6 +163,15 @@ export function enrichmentRepository(database: D1Database) {
           .where(and(isPendingJob(job), isFree(timestamp)))
           .returning()
           .get(),
+      );
+    },
+    /** True in SQL while this worker owns the job. */
+    holdsLease(job: Job, lease: string): SQL {
+      return exists(
+        db
+          .select({ found: sql`1` })
+          .from(linkEnrichments)
+          .where(isHeld(job, lease)),
       );
     },
     /** Releases a job the daily limit refused, without counting an attempt. */
@@ -361,6 +372,26 @@ export function enrichmentRepository(database: D1Database) {
           .all(),
       );
       return job?.contentKey;
+    },
+    /** Deletes the next tags of a deleted account. Returns whether more may remain. */
+    async removeTags(userId: string): Promise<boolean> {
+      const deleted = await withD1Errors(
+        db
+          .delete(tags)
+          .where(
+            inArray(
+              tags.id,
+              db
+                .select({ id: tags.id })
+                .from(tags)
+                .where(eq(tags.userId, userId))
+                .limit(ACCOUNT_BATCH_TAGS),
+            ),
+          )
+          .returning({ id: tags.id })
+          .all(),
+      );
+      return deleted.length === ACCOUNT_BATCH_TAGS;
     },
     /** Gives jobs that the old policy stopped another attempt, six to seven hours from now. */
     async rescheduleExhausted(): Promise<void> {

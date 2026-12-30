@@ -10,7 +10,7 @@ For a walkthrough of the system, see [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ## Local development
 
-Requires Bun and Node.js 22.23.4 or newer. Set `PUBLIC_CLERK_PUBLISHABLE_KEY` in `.env`, and set `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`, and `FIRECRAWL_API_KEY` in `.dev.vars`. Use keys from the same Clerk environment; keep secret keys out of Git.
+Requires Bun and Node.js 22.23.4 or newer. Set `PUBLIC_CLERK_PUBLISHABLE_KEY` in `.env`, and set `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`, and `FIRECRAWL_API_KEY` in `.dev.vars`. `CLERK_WEBHOOK_SIGNING_SECRET` is needed there only to test [account deletion](#account-deletion). Use keys from the same Clerk environment; keep secret keys out of Git.
 
 ```sh
 bun install
@@ -27,6 +27,25 @@ Wrangler uses local D1, Queues and R2; Firecrawl and Workers AI use remote servi
 ## Background processing
 
 Saving a link stores the validated submitted URL immediately with the host as a placeholder title. A background task follows redirects with public-URL checks, extracts page metadata, and calls Firecrawl to retrieve Markdown; the card shows when preparation is pending or fails. Unavailable pages remain saved. Metadata and job state live in D1; Markdown is stored in a private R2 bucket. A separate queue starts Workers AI enrichment. Failed jobs retry, and a scheduled task recovers pending work and cleans up unused objects. AI results may be incomplete or inaccurate.
+
+## Account deletion
+
+When a user deletes their Clerk account, Clerk calls `POST /api/webhooks/clerk`. The Worker checks the signature and queues two messages on the scrape queue: one runs at once, the other ten minutes later, to remove links saved with a session token that was still valid. Each message deletes up to 100 links and 100 tags and queues the next one while more remain. Page content in R2 is deleted by the existing cleanup task, up to 100 objects every five minutes. The user's rows in `ai_user_daily_usage` are deleted; the shared total in `ai_daily_usage` stays, so the daily limit is not reset. Dead-letter receipts stay: they contain no user ID.
+
+Setup, once per environment:
+
+1. In the Clerk Dashboard, under **Webhooks**, add the endpoint `https://<site>/api/webhooks/clerk` and subscribe it only to `user.deleted`.
+2. Save its signing secret: `bunx wrangler secret put CLERK_WEBHOOK_SIGNING_SECRET --env production`.
+
+| Response | Meaning |
+| --- | --- |
+| `200` | Queued, or an event of another type that is ignored |
+| `400` | A signed `user.deleted` event without a user ID |
+| `401` | The signature is missing, wrong, or more than 5 minutes old |
+| `413` | The body exceeds 64 KiB |
+| `503` | The secret is not set, or the queue is unavailable; Clerk retries |
+
+A failed deletion is logged as `account_deletion_failed` and retried every 15 minutes, first by the queue and then by its DLQ, until the retry or retention limit is reached. `account_data_deleted` marks each finished pass. If a delivery or its retries were lost, resend the event from the Clerk Dashboard; repeating it is safe. Accounts deleted before the webhook was set up are not cleaned up.
 
 ## Search
 
@@ -57,6 +76,7 @@ Limits per D1 database do not cover other applications or environments sharing t
 | `POST` | `/api/links` | Save a link: `{"url":"https://example.com"}` |
 | `POST` | `/api/links/:id/retry/:stage` | Retry a failed `scrape` or `enrichment` task |
 | `DELETE` | `/api/links/:id` | Delete a link |
+| `POST` | `/api/webhooks/clerk` | Clerk webhook, authenticated by its signature |
 
 Link endpoints require a Clerk session token and are scoped to the authenticated user. Retry accepts only failed tasks, resets their attempt count, and returns `202` after scheduling. If queue delivery fails, cron retries it. There is currently no retry button in the UI.
 
@@ -64,7 +84,7 @@ Temporary failures are retried automatically with increasing delays and jitter; 
 
 ## Background processing logs
 
-Background failures are emitted as structured objects. Search `ai_enrichment_failed`, `scrape_processing_failed`, `background_queue_processing_failed`, or `background_scheduled_step_failed` in Workers Logs. `message`, `phase` or `step`, `linkId`, `attempt`, `maxAttempts`, `retryAt` (UTC), `nextAction`, and `stateUpdated` explain the failure and recovery where applicable. `statusSource` distinguishes Firecrawl responses from target-page responses; `providerCode` contains a numeric Workers AI code when available. `ai_enrichment_deferred` records daily quota deferrals. Queue delivery attempts and application processing attempts are separate counters.
+Background failures are emitted as structured objects. Search `ai_enrichment_failed`, `scrape_processing_failed`, `background_queue_processing_failed`, `background_scheduled_step_failed`, or `account_deletion_failed` in Workers Logs. `message`, `phase` or `step`, `linkId`, `attempt`, `maxAttempts`, `retryAt` (UTC), `nextAction`, and `stateUpdated` explain the failure and recovery where applicable. `statusSource` distinguishes Firecrawl responses from target-page responses; `providerCode` contains a numeric Workers AI code when available. `ai_enrichment_deferred` records daily quota deferrals. Queue delivery attempts and application processing attempts are separate counters.
 
 Logs intentionally exclude raw exception messages and stack traces, URLs, credentials, user IDs, page contents, and AI responses. Unclassified errors therefore show a safe error type and phase rather than their raw cause; use additional approved diagnostics if that is insufficient. Model-response length and fence presence are logged for invalid JSON without storing the response itself.
 
@@ -97,6 +117,6 @@ bun run dryrun:prod      # build and check the production Worker
 bun run deploy:prod      # build and deploy to production
 ```
 
-The production client build and Worker must use keys from the same Clerk production instance: `PUBLIC_CLERK_PUBLISHABLE_KEY` in the Workers Builds variables, `CLERK_PUBLISHABLE_KEY` in `wrangler.jsonc`, and the `CLERK_SECRET_KEY` Worker secret. `CLERK_AUTHORIZED_ORIGIN` is the only site origin whose sessions the API accepts.
+The production client build and Worker must use keys from the same Clerk production instance: `PUBLIC_CLERK_PUBLISHABLE_KEY` in the Workers Builds variables, `CLERK_PUBLISHABLE_KEY` in `wrangler.jsonc`, and the `CLERK_SECRET_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` Worker secrets. `CLERK_AUTHORIZED_ORIGIN` is the only site origin whose sessions the API accepts.
 
 Before deploying, create the R2 bucket and queues specified in `wrangler.jsonc`, configure the required Clerk and Firecrawl keys, and apply pending D1 migrations. Production logs are in Cloudflare Workers Observability; live logs: `bunx wrangler tail --env production`.

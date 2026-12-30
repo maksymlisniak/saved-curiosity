@@ -44,4 +44,28 @@ import InfoLayout from "../layouts/InfoLayout.astro";
       scheduled for cleanup; cleanup may not be immediate.
     </p>
   </section>
+  <section>
+    <h2>Deleting your account</h2>
+    <p>
+      You can delete your account in your account settings. Clerk then tells
+      Saved Curiosity, which deletes your links, page details, summaries, tags,
+      search entries, job status, and daily AI usage counts from its database.
+      This cannot be undone, so export your links first if you want to keep
+      them.
+    </p>
+    <p>
+      Deletion runs in the background and is not instant. It usually starts
+      within minutes, and a second pass about ten minutes later removes anything
+      saved from a session that was still open. Stored page content is deleted
+      after that by a scheduled task, which can take several hours for a large
+      library. Failed steps are retried, which can take longer.
+    </p>
+    <p>
+      Some records stay: the total number of AI requests per day, which does not
+      show who made them; records of failed background jobs, which contain a
+      link number, dates, and technical codes, but no URL or user ID; and
+      operational logs that were already written. Deleting your account here
+      does not delete information that Firecrawl has already received.
+    </p>
+  </section>
 </InfoLayout>

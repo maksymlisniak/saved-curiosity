@@ -1,5 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { and, count, eq, gt, lt, sql } from "drizzle-orm";
+import { and, count, eq, gt, lt, sql, type SQL } from "drizzle-orm";
 import { getDb, withD1Errors } from "../db/db";
 import {
   aiDailyUsage,
@@ -35,15 +35,22 @@ export function aiBudget(env: {
     parseLimit(env.AI_DAILY_REQUEST_LIMIT) ?? DEFAULT_AI_DAILY_REQUESTS;
   return {
     daily,
-    /** Database triggers add the reservation to the shared total. */
-    async reserve(userId: string, timestamp: number): Promise<boolean> {
+    /**
+     * Database triggers add the reservation to the shared total. With a condition, nothing
+     * is reserved unless it is true at the moment of the write.
+     */
+    async reserve(
+      userId: string,
+      timestamp: number,
+      condition: SQL = sql`true`,
+    ): Promise<boolean> {
       const day = utcDay(timestamp);
       // The check and the write are one statement, so simultaneous calls cannot pass a limit.
       const reserved = await withD1Errors(
         db
           .insert(aiUserDailyUsage)
           .select(
-            sql`select ${day}, ${userId}, 1 where coalesce((select ${aiDailyUsage.requests} from ${aiDailyUsage} where ${eq(aiDailyUsage.day, day)}), 0) < ${daily}`,
+            sql`select ${day}, ${userId}, 1 where coalesce((select ${aiDailyUsage.requests} from ${aiDailyUsage} where ${eq(aiDailyUsage.day, day)}), 0) < ${daily} and ${condition}`,
           )
           .onConflictDoUpdate({
             target: [aiUserDailyUsage.day, aiUserDailyUsage.userId],
@@ -54,6 +61,15 @@ export function aiBudget(env: {
           .get(),
       );
       return reserved !== undefined;
+    },
+    /** Deletes the counts of one user. The shared total has no delete trigger, so it stays. */
+    async forget(userId: string): Promise<void> {
+      await withD1Errors(
+        db
+          .delete(aiUserDailyUsage)
+          .where(eq(aiUserDailyUsage.userId, userId))
+          .run(),
+      );
     },
     async used(
       timestamp: number,

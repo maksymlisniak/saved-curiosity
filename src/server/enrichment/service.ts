@@ -27,6 +27,14 @@ type Env = {
 };
 const now = () => Math.floor(Date.now() / 1000);
 
+/** Deletes the next tags of a deleted account. Returns whether more may remain. */
+export async function removeUserTags(
+  env: { DB: D1Database },
+  userId: string,
+): Promise<boolean> {
+  return enrichmentRepository(env.DB).removeTags(userId);
+}
+
 // A delay means the queue should redeliver; null means the message is complete.
 export async function processEnrichment(
   job: EnrichmentJob,
@@ -47,16 +55,22 @@ export async function processEnrichment(
     const budget = aiBudget(env);
     const quotaTime = Date.now();
     phase = "quota";
-    const reserved = await budget.reserve(job.userId, quotaTime);
+    const reserved = await budget.reserve(
+      job.userId,
+      quotaTime,
+      enrichments.holdsLease(job, lease),
+    );
     if (!reserved) {
       const tomorrow = nextUtcDay(quotaTime);
       const deferred = await enrichments.defer(job, lease, tomorrow);
       console.info({
         event: "ai_enrichment_deferred",
-        message: "The application or user daily AI limit was reached.",
+        message: deferred
+          ? "The application or user daily AI limit was reached."
+          : "No AI attempt was reserved for a task this worker no longer owns.",
         linkId: job.linkId,
         phase: "quota",
-        reason: "local_quota",
+        reason: deferred ? "local_quota" : "task_not_owned",
         retryAt: new Date(tomorrow * 1000).toISOString(),
         stateUpdated: deferred,
         nextAction: deferred

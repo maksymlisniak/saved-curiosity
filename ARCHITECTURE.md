@@ -59,13 +59,14 @@ Each module in `src/server/` has one responsibility, and only the owner of a tab
 | [`scraping/`](./src/server/scraping/) | Page preparation: `link_scrapes`, `scrape_cleanup`, and the recovery and retry of its jobs. |
 | [`enrichment/`](./src/server/enrichment/) | `link_enrichments`, `tags`, `link_tags`, the prompt and result rules, and the recovery and retry of its jobs. |
 | [`background/`](./src/server/background/) | `dead_letter_receipts`, including the review mark, and job fingerprints. |
+| [`account/`](./src/server/account/) | The Clerk webhook and the order in which the owners delete the data of a deleted account. It owns no table. |
 | [`admin/`](./src/server/admin/) | The dashboard. It reads every table; its only write marks a receipt as reviewed, through `background/`. |
 | [`log.ts`](./src/server/log.ts), [`retry.ts`](./src/server/retry.ts), [`public-url.ts`](./src/server/public-url.ts), [`db/`](./src/server/db/) | Safe logging, retry timing, the public URL check, and the schema and database access. |
 
 A file may import from a level below it, never from one above:
 
 ```text
-index.ts, admin/
+index.ts, admin/, account/
   links/routes.ts, links/service.ts
     middlewares/auth.ts (job types only)
     scraping/
@@ -155,6 +156,18 @@ The interface periodically refreshes the list while processing is pending. The A
 
 When a link is deleted, D1 deletes the link and related rows. The R2 object key is recorded for later cleanup: D1 and R2 do not share a transaction, so the object may not disappear immediately. A provider request already in flight is not necessarily cancelled.
 
+### Account deletion
+
+Clerk reports a deleted account to `POST /api/webhooks/clerk`. After checking the signature, the Worker queues two deletion messages on the scrape queue, one of them delayed by ten minutes, and only then answers `200`. If queueing fails it answers `503` and Clerk retries.
+
+Each message deletes one batch through the owning modules, in this order: links with their jobs and search entries (`links/`, which records the R2 keys in the same transaction through `scraping/`), tags (`enrichment/`), and the user's AI usage counts (`limits/`). While more remains, it queues the next message before it is acknowledged. A failure is retried, also from the DLQ, where deletion messages are processed instead of recorded.
+
+- **Running jobs** cannot restore data: each of their writes requires that the link still exists, and an AI attempt is reserved only while the worker still owns the job. Content written to R2 by such a job already has a cleanup record.
+- **Valid sessions** outlive the account by about a minute, so a request could still save a link. The delayed message removes it.
+- **The shared AI total** has no delete trigger and stays unchanged.
+
+Code: [`src/server/account/`](./src/server/account/).
+
 ## 4. Data in D1 and R2
 
 | Data | Storage | Purpose |
@@ -205,13 +218,14 @@ flowchart TD
 
 **Permanent failures:** the job moves to `failed`. Examples include an unsafe redirect and certain configuration errors. This does not mean users need to manage queues; the operator can inspect the reason. Cron automatically reschedules previously exhausted jobs only when their stored reason matches a known temporary error from the reviewed earlier implementation.
 
-**DLQ:** once the queue exhausts its delivery retries, the message enters a separate error queue. Its consumer saves a receipt in D1 with safe identifiers and a job fingerprint, then acknowledges the message. A redelivered receipt does not create a duplicate. The receipt is historical: the job may have completed, changed, or been deleted since then. There is no automatic DLQ replay.
+**DLQ:** once the queue exhausts its delivery retries, the message enters a separate error queue. Except for account deletions, which it completes, its consumer saves a receipt in D1 with safe identifiers and a job fingerprint, then acknowledges the message. A redelivered receipt does not create a duplicate. The receipt is historical: the job may have completed, changed, or been deleted since then. There is no automatic DLQ replay.
 
 If D1 is unavailable, a receipt cannot be stored there either. The DLQ message is retried within the configured retry and retention limits; it can expire during a long outage. The code does not configure notifications: an operator must check the admin page and logs.
 
 ## 7. Administration and security
 
 - User routes under `/api/links` require a verified Clerk session, and link queries are scoped to the owner.
+- `/api/webhooks/clerk` has no session. It accepts only requests signed with `CLERK_WEBHOOK_SIGNING_SECRET`.
 - `/admin` uses a separate `ADMIN_PASSWORD` and Basic Authentication; it is not a Clerk role. Access is disabled if the password or login rate limiter is missing. The dashboard shows job state, repeated failures, and DLQ receipts; its permitted write action marks a receipt as reviewed.
 - The application limits save attempts and incoming request size. Metadata, Firecrawl responses, and stored content reads also have size limits.
 - Structured logs contain the category, stage, link ID, and recovery action. The code deliberately excludes URLs, page contents, credentials, and full AI responses from these logs.
@@ -231,6 +245,7 @@ The working directory, GitHub `main`, and deployed Worker can contain different 
 | --- | --- |
 | Which HTTP routes and background handlers exist? | [`src/server/index.ts`](./src/server/index.ts) |
 | How is a link saved or deleted? | [`src/server/links/routes.ts`](./src/server/links/routes.ts), [`src/server/links/service.ts`](./src/server/links/service.ts) |
+| What happens when an account is deleted? | [`src/server/account/deletion.ts`](./src/server/account/deletion.ts) |
 | Why wasn't a page fetched? | [`src/server/scraping/service.ts`](./src/server/scraping/service.ts), [`src/server/scraping/errors.ts`](./src/server/scraping/errors.ts), [`src/server/scraping/metadata.ts`](./src/server/scraping/metadata.ts), [`src/server/providers/firecrawl.ts`](./src/server/providers/firecrawl.ts) |
 | Why is a summary missing? | [`src/server/enrichment/service.ts`](./src/server/enrichment/service.ts), [`src/server/enrichment/errors.ts`](./src/server/enrichment/errors.ts), [`src/server/providers/workers-ai.ts`](./src/server/providers/workers-ai.ts) |
 | Where are job states, timers, and fields defined? | [`src/server/db/schema.ts`](./src/server/db/schema.ts), [`src/server/retry.ts`](./src/server/retry.ts) |

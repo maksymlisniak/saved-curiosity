@@ -1,4 +1,10 @@
 import { Hono } from "hono";
+import {
+  isAccountDeletion,
+  processAccountDeletion,
+  type AccountDeletionJob,
+} from "./account/deletion";
+import { clerkWebhook } from "./account/webhook";
 import { adminRoutes } from "./admin/routes";
 import { errorType } from "./log";
 import { deadLetterTask, recordDeadLetter } from "./background/dead-letters";
@@ -17,6 +23,7 @@ const app = new Hono<AppEnv>();
 
 app.route("/admin", adminRoutes);
 app.get("/api/health", (c) => c.json("Healthy"));
+app.route("/api/webhooks/clerk", clerkWebhook);
 app.use("/api/links/*", async (c, next) => {
   c.header("Cache-Control", "no-store");
   await next();
@@ -58,11 +65,18 @@ export default {
     }
   },
   async queue(
-    batch: MessageBatch<scraping.ScrapeJob | enrichment.EnrichmentJob>,
+    batch: MessageBatch<
+      scraping.ScrapeJob | enrichment.EnrichmentJob | AccountDeletionJob
+    >,
     env: AppEnv["Bindings"],
   ) {
     const deadLetter = deadLetterTask(batch.queue);
     for (const message of batch.messages) {
+      // Also from the DLQ: a deletion must be finished, a receipt is not enough.
+      if (isAccountDeletion(message)) {
+        await processAccountDeletion(message, env);
+        continue;
+      }
       if (deadLetter) {
         await recordDeadLetter(batch.queue, deadLetter, message, env.DB);
         continue;
