@@ -2,7 +2,7 @@ import { clerkMiddleware, getAuth } from "@clerk/hono";
 import type { D1Database } from "@cloudflare/workers-types";
 import { createMiddleware } from "hono/factory";
 import type { ScrapeJob } from "../scraping";
-import type { EnrichmentJob } from "../enrichment/service";
+import type { EnrichmentJob } from "../enrichment";
 import type { R2Bucket } from "@cloudflare/workers-types";
 
 export type AppEnv = {

@@ -10,8 +10,7 @@ import {
   type AppEnv,
 } from "./middlewares/auth";
 import * as scraping from "./scraping";
-import { processEnrichment, type EnrichmentJob } from "./enrichment/service";
-import { recoverPendingEnrichments } from "./enrichment/dispatch";
+import * as enrichment from "./enrichment";
 import type { MessageBatch } from "@cloudflare/workers-types";
 // import { protectStaging } from "./middleware/auth";
 const app = new Hono<AppEnv>();
@@ -53,13 +52,13 @@ export default {
         );
       } finally {
         await scheduledStep("recover_enrichments", () =>
-          recoverPendingEnrichments(env),
+          enrichment.recover(env),
         );
       }
     }
   },
   async queue(
-    batch: MessageBatch<scraping.ScrapeJob | EnrichmentJob>,
+    batch: MessageBatch<scraping.ScrapeJob | enrichment.EnrichmentJob>,
     env: AppEnv["Bindings"],
   ) {
     const deadLetter = deadLetterTask(batch.queue);
@@ -70,7 +69,7 @@ export default {
       }
       try {
         if ("kind" in message.body && message.body.kind === "enrichment") {
-          const delay = await processEnrichment(message.body, env);
+          const delay = await enrichment.process(message.body, env);
           if (delay) message.retry({ delaySeconds: delay });
           else message.ack();
         } else {

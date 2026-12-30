@@ -1,8 +1,7 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { pageContent } from "../content";
 import { classifyScrapeError, ScrapeError, type ScrapePhase } from "./errors";
-import type { EnrichmentJob } from "../enrichment/service";
-import { dispatchEnrichment } from "../enrichment/dispatch";
+import * as enrichment from "../enrichment";
 import { LimitConfigError, pageCapacity } from "../limits";
 import { linksRepository } from "../links/repository";
 import { createProviders, type PageContent } from "../providers";
@@ -103,7 +102,7 @@ export async function processScrape(
     FIRECRAWL_API_KEY: string;
     FIRECRAWL_MAX_CONCURRENCY?: string;
     FIRECRAWL_REQUESTS_PER_MINUTE?: string;
-    ENRICH_QUEUE?: { send(job: EnrichmentJob): Promise<void> };
+    ENRICH_QUEUE?: { send(job: enrichment.EnrichmentJob): Promise<void> };
     metadataFetch?: typeof fetch;
   },
 ) {
@@ -203,7 +202,7 @@ export async function processScrape(
       ),
     );
     phase = "enrichment_dispatch";
-    await dispatchEnrichment(env, {
+    await enrichment.start(env, {
       linkId: job.linkId,
       userId: job.userId,
       contentKey,

@@ -1,10 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
-import { getDb, withD1Errors } from "../db/db";
-import { linkEnrichments, links } from "../db/schema";
 import type { EnrichmentJob } from "./service";
 import { errorType } from "../log";
-import { recoverExhausted } from "../background/recover-exhausted";
+import { enrichmentRepository } from "./repository";
 
 type Queue = { send(job: EnrichmentJob): Promise<void> };
 type Env = { DB: D1Database; ENRICH_QUEUE?: Queue };
@@ -14,20 +11,12 @@ export async function dispatchEnrichment(
   env: Env,
   job: Omit<EnrichmentJob, "kind">,
 ) {
-  const db = getDb(env.DB);
-  await withD1Errors(
-    db.run(
-      sql`INSERT INTO link_enrichments (link_id, content_key) SELECT link_id, scrape_content_key FROM link_scrapes WHERE link_id = ${job.linkId} AND scrape_content_key = ${job.contentKey} ON CONFLICT(link_id) DO NOTHING`,
-    ),
-  );
+  const enrichments = enrichmentRepository(env.DB);
+  await enrichments.ensureJob(job.linkId, job.contentKey);
   if (!env.ENRICH_QUEUE) return;
   let phase = "check_pending";
   try {
-    const pending = await withD1Errors(
-      db.get(
-        sql`SELECT link_id FROM link_enrichments WHERE link_id = ${job.linkId} AND content_key = ${job.contentKey} AND status = 'pending'`,
-      ),
-    );
+    const pending = await enrichments.isPending(job.linkId, job.contentKey);
     phase = "enqueue";
     if (pending) await env.ENRICH_QUEUE.send({ kind: "enrichment", ...job });
   } catch (error) {
@@ -42,82 +31,47 @@ export async function dispatchEnrichment(
   }
 }
 
+/** Starts a failed job again. Returns false when this user has no failed job for the link. */
+export async function retryEnrichment(
+  env: { DB: D1Database; ENRICH_QUEUE: Queue },
+  userId: string,
+  linkId: number,
+): Promise<boolean> {
+  const contentKey = await enrichmentRepository(env.DB).reset(linkId, userId);
+  if (contentKey === undefined) return false;
+  try {
+    await env.ENRICH_QUEUE.send({
+      kind: "enrichment",
+      linkId,
+      userId,
+      contentKey,
+    });
+  } catch {
+    console.error({
+      event: "ai_enrichment_enqueue_failed",
+      message: "Could not enqueue a manually retried AI task.",
+      linkId,
+      nextAction: "The task remains in D1; cron can retry delivery.",
+    });
+  }
+  return true;
+}
+
 export async function recoverPendingEnrichments(env: {
   DB: D1Database;
   ENRICH_QUEUE: Queue;
 }) {
-  await recoverExhausted(env.DB);
-  const db = getDb(env.DB);
-  await withD1Errors(
-    db.run(
-      sql`INSERT INTO link_enrichments (link_id, content_key) SELECT link_id, scrape_content_key FROM link_scrapes WHERE scrape_status = 'complete' AND scrape_content_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM link_enrichments WHERE link_enrichments.link_id = link_scrapes.link_id)`,
-    ),
-  );
-  const time = Math.floor(Date.now() / 1000);
-  const pending = await withD1Errors(
-    db
-      .select({
-        linkId: links.id,
-        userId: links.userId,
-        contentKey: linkEnrichments.contentKey,
-      })
-      .from(linkEnrichments)
-      .innerJoin(links, eq(links.id, linkEnrichments.linkId))
-      .where(
-        and(
-          eq(linkEnrichments.status, "pending"),
-          or(
-            isNull(linkEnrichments.recoveryNextAt),
-            lte(linkEnrichments.recoveryNextAt, time),
-          ),
-          or(
-            isNull(linkEnrichments.leaseUntil),
-            lt(linkEnrichments.leaseUntil, time),
-          ),
-          or(
-            isNull(linkEnrichments.retryAt),
-            lte(linkEnrichments.retryAt, time),
-          ),
-        ),
-      )
-      .orderBy(links.createdAt, links.id)
-      .limit(100)
-      .all(),
-  );
-  for (const job of pending) {
+  const now = () => Math.floor(Date.now() / 1000);
+  const enrichments = enrichmentRepository(env.DB);
+  await enrichments.rescheduleExhausted();
+  await enrichments.ensureMissingJobs();
+  for (const job of await enrichments.dueJobs(now())) {
     let phase = "reserve_dispatch";
     try {
-      const dispatchTime = Math.floor(Date.now() / 1000);
-      const [marked] = await withD1Errors(
-        db
-          .update(linkEnrichments)
-          .set({
-            recoveryNextAt: sql`${dispatchTime} + CASE WHEN ${linkEnrichments.recoveryAttempts} >= 4 THEN 21600 ELSE 900 END`,
-            recoveryAttempts: sql`${linkEnrichments.recoveryAttempts} + 1`,
-          })
-          .where(
-            and(
-              eq(linkEnrichments.linkId, job.linkId),
-              eq(linkEnrichments.contentKey, job.contentKey),
-              eq(linkEnrichments.status, "pending"),
-              or(
-                isNull(linkEnrichments.recoveryNextAt),
-                lte(linkEnrichments.recoveryNextAt, dispatchTime),
-              ),
-              or(
-                isNull(linkEnrichments.leaseUntil),
-                lt(linkEnrichments.leaseUntil, dispatchTime),
-              ),
-              or(
-                isNull(linkEnrichments.retryAt),
-                lte(linkEnrichments.retryAt, dispatchTime),
-              ),
-            ),
-          )
-          .returning({ id: linkEnrichments.linkId })
-          .all(),
-      );
-      if (!marked) continue;
+      if (
+        !(await enrichments.markDispatched(job.linkId, job.contentKey, now()))
+      )
+        continue;
       phase = "enqueue";
       await env.ENRICH_QUEUE.send({ kind: "enrichment", ...job });
     } catch (error) {

@@ -4,10 +4,8 @@ import { z } from "zod";
 import { createLinksService } from "./service";
 import { InvalidPublicUrlError } from "../public-url";
 import { renderBookmarks } from "./bookmarks";
+import * as enrichment from "../enrichment";
 import * as scraping from "../scraping";
-import { and, eq, sql } from "drizzle-orm";
-import { getDb, withD1Errors } from "../db/db";
-import { linkEnrichments, links } from "../db/schema";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_URL_LENGTH = 2048;
@@ -158,45 +156,8 @@ export function createLinksRoutes() {
       if (!(await scraping.retry(c.env, userId, parsed.data)))
         return c.json({ error: "Failed task not found" }, 404);
     } else {
-      const [job] = await withD1Errors(
-        getDb(c.env.DB)
-          .update(linkEnrichments)
-          .set({
-            status: "pending",
-            attempts: 0,
-            retryAt: null,
-            lease: null,
-            leaseUntil: null,
-            lastError: null,
-            recoveryNextAt: null,
-            recoveryAttempts: 0,
-          })
-          .where(
-            and(
-              eq(linkEnrichments.linkId, parsed.data),
-              eq(linkEnrichments.status, "failed"),
-              sql`exists (select 1 from ${links} where ${links.id} = ${linkEnrichments.linkId} and ${links.userId} = ${userId})`,
-            ),
-          )
-          .returning({ contentKey: linkEnrichments.contentKey })
-          .all(),
-      );
-      if (!job) return c.json({ error: "Failed task not found" }, 404);
-      try {
-        await c.env.ENRICH_QUEUE.send({
-          kind: "enrichment",
-          linkId: parsed.data,
-          userId,
-          contentKey: job.contentKey,
-        });
-      } catch {
-        console.error({
-          event: "ai_enrichment_enqueue_failed",
-          message: "Could not enqueue a manually retried AI task.",
-          linkId: parsed.data,
-          nextAction: "The task remains in D1; cron can retry delivery.",
-        });
-      }
+      if (!(await enrichment.retry(c.env, userId, parsed.data)))
+        return c.json({ error: "Failed task not found" }, 404);
     }
     return c.json({ status: "pending" }, 202);
   });
