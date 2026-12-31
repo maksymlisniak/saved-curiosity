@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useLinkShelf } from "./useLinkShelf";
 import { Plus } from "lucide-react";
 import EmptyShelf from "./EmptyShelf";
+import LibraryPicture from "./LibraryPicture";
 import LibrarySearch from "./LibrarySearch";
 import LinkPreview from "./LinkPreview";
 
@@ -139,11 +140,12 @@ const LinkShelf = ({
           {announcement}
         </p>
         <div className="library-heading">
-          <div>
+          <div className="library-title">
             <p className="library-path">Your library</p>
             <h1>All links</h1>
             <p className="library-subtitle">Your saved pages, in one place.</p>
           </div>
+          <LibraryPicture />
         </div>
         <button
           type="button"
