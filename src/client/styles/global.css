@@ -288,7 +288,7 @@ body {
   font-size: 0.8125rem;
   font-weight: 600;
 }
-@media (hover: none), (pointer: coarse) {
+@media (max-width: 640px), (hover: none), (pointer: coarse) {
   .library-search kbd {
     display: none;
   }
